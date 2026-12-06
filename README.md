@@ -193,6 +193,7 @@ interface MockGeneratorOptions {
   maxRegexAttempts?: number;        // Max draws for a regex-backed string (default: 50)
   defaultArrayMaxLength?: number;   // Max array size (default: 10)
   defaultStringMaxLength?: number;  // Max string size (default: 20)
+  maxRecursionDepth?: number;       // Lazy schemas entered before every branch ends (default: 3)
 
   // Realistic values for recognised field names — see "Semantic field names".
   // `false` disables the tier; a record extends or overrides the built-in table.

@@ -59,12 +59,16 @@ function createSharedRandExp(pattern: string, max: number): SharedRandExp {
 
 const schemaHandlers = {
   union: (schema: any, faker: Faker, context: any, options: any) => {
-    const choice = faker.number.int({ min: 0, max: schema.options.length - 1 });
-    const chosenSchema = schema.options[choice];
-    return handleSchema(chosenSchema, faker, context, options);
+    const ending = recursionExhausted(context, options)
+      ? schema.options.filter((option: any) => !reachesLazy(option))
+      : [];
+    const pool = ending.length > 0 ? ending : schema.options;
+    const choice = faker.number.int({ min: 0, max: pool.length - 1 });
+    return handleSchema(pool[choice], faker, context, options);
   },
 
   optional: (schema: any, faker: Faker, context: any, options: any) => {
+    if (stopsHere(schema.wrapped, context, options)) return VOID;
     const shouldBePresent = faker.datatype.boolean();
     if (shouldBePresent) {
       return handleSchema(schema.wrapped, faker, context, options);
@@ -103,7 +107,9 @@ const schemaHandlers = {
         options.defaultArrayMaxLength,
       ),
     );
-    const length = faker.number.int({ min: minLength, max: maxLength });
+    const length = stopsHere(schema.item, context, options)
+      ? minLength
+      : faker.number.int({ min: minLength, max: maxLength });
     const result = [];
     for (let i = 0; i < length; i++) {
       // Index in the path so per-path resolve hooks can address individual
@@ -274,7 +280,9 @@ const schemaHandlers = {
   date: (_schema: any, faker: Faker) => faker.date.past(),
 
   nullable: (schema: any, faker: Faker, context: any, options: any) => {
-    const shouldBeNull = faker.datatype.boolean({ probability: 0.2 });
+    const shouldBeNull =
+      stopsHere(schema.wrapped, context, options) ||
+      faker.datatype.boolean({ probability: 0.2 });
     if (shouldBeNull) {
       return null;
     }
@@ -308,6 +316,7 @@ const schemaHandlers = {
     ),
 
   nullish: (schema: any, faker: Faker, context: any, options: any) => {
+    if (stopsHere(schema.wrapped, context, options)) return undefined;
     const choice = faker.number.int({ min: 0, max: 2 });
     if (choice === 0) return null;
     if (choice === 1) return undefined;
@@ -315,7 +324,9 @@ const schemaHandlers = {
   },
 
   record: (schema: any, faker: Faker, context: any, options: any) => {
-    const keyCount = faker.number.int({ min: 1, max: 5 });
+    const keyCount = stopsHere(schema.value, context, options)
+      ? 0
+      : faker.number.int({ min: 1, max: 5 });
     const result: Record<string, any> = {};
 
     for (let i = 0; i < keyCount; i++) {
@@ -385,7 +396,12 @@ const schemaHandlers = {
   },
 
   lazy: (schema: any, faker: Faker, context: any, options: any) =>
-    handleSchema(resolveLazy(schema), faker, context, options),
+    handleSchema(
+      resolveLazy(schema),
+      faker,
+      { ...context, lazyDepth: (context.lazyDepth ?? 0) + 1 },
+      options,
+    ),
 
   custom: (_schema: any, faker: Faker) => faker.lorem.word(),
   brand: (schema: any, faker: Faker, context: any, options: any) => {
@@ -422,6 +438,48 @@ const schemaHandlers = {
   schemaHandlers["object"];
 (schemaHandlers as Record<string, unknown>)["strict_object"] =
   schemaHandlers["object"];
+
+function recursionExhausted(context: any, options: any): boolean {
+  return (context.lazyDepth ?? 0) >= options.maxRecursionDepth;
+}
+
+function stopsHere(inner: any, context: any, options: any): boolean {
+  return recursionExhausted(context, options) && reachesLazy(inner);
+}
+
+/**
+ * Whether generating `schema` can enter a lazy schema: once the recursion
+ * bound is reached, the generator takes the branches for which this is false.
+ */
+const lazyReach = new WeakMap<object, boolean>();
+
+function reachesLazy(schema: any, visiting: Set<object> = new Set()): boolean {
+  if (typeof schema !== "object" || schema === null) return false;
+  if (schema.type === "lazy") return true;
+  const known = lazyReach.get(schema);
+  if (known !== undefined) return known;
+  if (visiting.has(schema)) return false;
+  visiting.add(schema);
+  const children = [
+    schema.wrapped,
+    schema.item,
+    schema.key,
+    schema.value,
+    schema.name,
+    ...(Array.isArray(schema.options)
+      ? schema.options
+      : Object.values(schema.options ?? {})),
+    ...(Array.isArray(schema.items) ? schema.items : []),
+    ...Object.values(schema.entries ?? {}),
+    ...(Array.isArray(schema.pipe)
+      ? schema.pipe.filter((item: any) => item?.kind === "schema")
+      : []),
+  ];
+  const reaches = children.some((child) => reachesLazy(child, visiting));
+  visiting.delete(schema);
+  lazyReach.set(schema, reaches);
+  return reaches;
+}
 
 /**
  * What a lazy schema's getter returns, resolved once when the getter takes
@@ -1035,6 +1093,7 @@ export function createMockGenerator<TSchema extends v.GenericSchema>(
     maxRegexAttempts: Math.max(1, options.maxRegexAttempts ?? 50),
     defaultArrayMaxLength: options.defaultArrayMaxLength ?? 10,
     defaultStringMaxLength: options.defaultStringMaxLength ?? 20,
+    maxRecursionDepth: Math.max(0, options.maxRecursionDepth ?? 3),
     semantics:
       options.semantics === false
         ? null
