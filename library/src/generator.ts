@@ -89,12 +89,7 @@ const schemaHandlers = {
   },
 
   array: (schema: any, faker: Faker, context: any, options: any) => {
-    const minLength =
-      schema.pipe?.find((pipe: any) => pipe.type === "min_length")
-        ?.requirement ?? 0;
-    const explicitMaxLength = schema.pipe?.find(
-      (pipe: any) => pipe.type === "max_length",
-    )?.requirement;
+    const { minLength, explicitMaxLength } = lengthBounds(schema);
 
     const maxLength = Math.max(
       minLength,
@@ -131,13 +126,8 @@ const schemaHandlers = {
   },
 
   string: (schema: any, faker: Faker, context: any, options: any) => {
-    const explicitMaxLength = schema.pipe?.find(
-      (pipe: any) => pipe.type === "max_length",
-    )?.requirement;
+    const { minLength, explicitMaxLength } = lengthBounds(schema);
     const maxLength = explicitMaxLength ?? options.defaultStringMaxLength;
-    const minLength =
-      schema.pipe?.find((pipe: any) => pipe.type === "min_length")
-        ?.requirement ?? 0;
     // Any validation action carrying a RegExp requirement can drive the
     // regex-based generator — not only `v.regex()`. Valibot ships many
     // regex-backed actions with their own type names (`hex_color`,
@@ -226,9 +216,14 @@ const schemaHandlers = {
       }
     }
 
+    // The default cap bounds random noise; it never cuts below a declared
+    // minimum (or a fixed `length`), which made such strings ungenerable.
     const length = faker.number.int({
       min: Math.max(0, minLength),
-      max: Math.min(maxLength, options.defaultStringMaxLength),
+      max: Math.max(
+        minLength,
+        Math.min(maxLength, options.defaultStringMaxLength),
+      ),
     });
     return faker.string.alphanumeric(length);
   },
@@ -441,6 +436,32 @@ function resolveLazy(schema: any): unknown {
     resolvedLazies.set(schema, resolved);
   }
   return resolved;
+}
+
+/**
+ * Length bounds of a string or array schema, from `min_length`, `max_length`
+ * and `length` (a fixed length is both a minimum and a maximum). The strictest
+ * bound wins when several are declared.
+ */
+function lengthBounds(schema: any): {
+  minLength: number;
+  explicitMaxLength: number | undefined;
+} {
+  let minLength = 0;
+  let explicitMaxLength: number | undefined;
+  for (const pipe of schema.pipe ?? []) {
+    if (pipe?.kind !== "validation") continue;
+    if (pipe.type === "min_length" || pipe.type === "length") {
+      minLength = Math.max(minLength, pipe.requirement);
+    }
+    if (pipe.type === "max_length" || pipe.type === "length") {
+      explicitMaxLength =
+        explicitMaxLength === undefined
+          ? pipe.requirement
+          : Math.min(explicitMaxLength, pipe.requirement);
+    }
+  }
+  return { minLength, explicitMaxLength };
 }
 
 /**
