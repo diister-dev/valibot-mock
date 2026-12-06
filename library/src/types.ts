@@ -71,6 +71,15 @@ export interface MockGeneratorOptions {
   defaultArrayMaxLength?: number;
 
   /**
+   * How many lazy schemas deep a recursive schema is generated. Past it,
+   * every union, optional, nullable, array and record on the way back to a
+   * lazy schema takes its shortest branch, so a self-referencing schema
+   * ends instead of overflowing the call stack.
+   * @default 3
+   */
+  maxRecursionDepth?: number;
+
+  /**
    * Default maximum length for randomly generated strings
    * @default 1048575 (2^20 - 1)
    */
@@ -104,6 +113,7 @@ export interface ResolvedMockGeneratorOptions {
   maxRegexAttempts: number;
   defaultArrayMaxLength: number;
   defaultStringMaxLength: number;
+  maxRecursionDepth: number;
   /** null = tier disabled; a record = consumer table merged over defaults at resolve time. */
   semantics: Readonly<Record<string, SemanticGenerator>> | null;
   /** null = no caller-side hook. */
