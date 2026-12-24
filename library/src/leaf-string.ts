@@ -1,4 +1,5 @@
 /** Strings: what the pipe asks for, and the ways to draw it. */
+import { writeIso } from "./dates.ts";
 import {
   type Bounds,
   contradiction,
@@ -744,11 +745,11 @@ const WRITERS: Readonly<Record<string, readonly ((v: never) => string)[]>> = {
   number: [(value: number) => String(value)],
   bigint: [(value: bigint) => String(value)],
   date: [
-    (value: Date) => value.toISOString(),
-    (value: Date) => value.toISOString().slice(0, 10),
-    (value: Date) => value.toISOString().slice(0, 16),
-    (value: Date) => value.toISOString().slice(0, 19),
-  ],
+    "iso_timestamp",
+    "iso_date",
+    "iso_date_time",
+    "iso_date_time_second",
+  ].map((format) => (value: Date) => writeIso(value, format)!),
 };
 
 interface TargetWays {

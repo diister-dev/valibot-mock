@@ -7,11 +7,12 @@
  * suggestion, and `fake()` and `resolve` are asked first as ever.
  */
 import type { Faker } from "@faker-js/faker";
+import { DAY, MEAN_YEAR, readIso } from "./dates.ts";
 import * as fast from "./fast-values.ts";
 import { intBetween, randomOf } from "./random.ts";
 import { type AnySchema, entryNames, factsOf, isOmittable } from "./schema.ts";
 import { joinedOf, type Naming, namingsOf, wordsOf } from "./semantic-names.ts";
-import { DAY, toKind } from "./semantic-ranges.ts";
+import { toKind } from "./semantic-ranges.ts";
 import {
   type Key,
   type Meaning,
@@ -75,13 +76,7 @@ const slug: Derive = ([title]) =>
 function instantOf(value: unknown): number | undefined {
   if (value instanceof Date) return value.getTime();
   if (typeof value === "number") return value > 1e11 ? value : undefined;
-  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d/.test(value)) {
-    return undefined;
-  }
-  // Without a zone a time would be read in that of the machine.
-  const isLocal = /[T ][\d:.]+$/.test(value);
-  const time = Date.parse(isLocal ? `${value}Z` : value);
-  return Number.isNaN(time) ? undefined : time;
+  return typeof value === "string" ? readIso(value) : undefined;
 }
 
 /** Between the source and the reference date, or soon after a later source. */
@@ -128,7 +123,7 @@ const age: Derive = ([birth], faker) => {
   const from = instantOf(birth);
   if (from === undefined) return undefined;
   const now = faker.defaultRefDate().getTime();
-  return Math.max(0, Math.floor((now - from) / (365.2425 * DAY)));
+  return Math.max(0, Math.floor((now - from) / MEAN_YEAR));
 };
 
 /** Amounts are in cents at the finest: 0.1 + 0.2 is 0.3. */

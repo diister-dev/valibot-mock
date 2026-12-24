@@ -3,7 +3,8 @@
 import { domainName, email, url } from "./fast-values.ts";
 import type { Draw, Way } from "./leaf-pipe.ts";
 import { fitWindow } from "./leaf-pipe.ts";
-import { latest, referenceTime, YEAR } from "./leaf-number.ts";
+import { DAY, MEAN_YEAR, YEAR } from "./dates.ts";
+import { latest, referenceTime } from "./leaf-number.ts";
 import {
   characters,
   intBetween,
@@ -336,9 +337,7 @@ const two = (value: number) => (value < 10 ? `0${value}` : `${value}`);
 const spaced = (iso: string, end: number) =>
   `${iso.slice(0, 10)} ${iso.slice(11, end)}`;
 
-const DAY = 86_400_000;
 const WEEKS = 52;
-const MEAN_YEAR = 365.2425 * DAY;
 
 /** The layouts of each format, the usual one first. */
 const SCALES: Readonly<Record<string, readonly Scale[]>> = {

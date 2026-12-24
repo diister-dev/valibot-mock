@@ -11,7 +11,8 @@ import {
   type Pipe,
   readBounds,
 } from "./leaf-pipe.ts";
-import { latestInstant, YEAR } from "./leaf-number.ts";
+import { YEAR } from "./dates.ts";
+import { latestInstant } from "./leaf-number.ts";
 import { characters, intBetween, pickOne, type Random } from "./random.ts";
 import { isAltering, type PipeItem } from "./schema.ts";
 

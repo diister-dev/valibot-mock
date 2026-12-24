@@ -5,6 +5,7 @@
  * strategy below makes one edit after another to the fields the check reads,
  * and the parse of the whole judges them.
  */
+import { DAY, readIso, writeLike } from "./dates.ts";
 import {
   above,
   createLinks,
@@ -150,14 +151,13 @@ function issuesOf({ refusal }: State): readonly Issue[] {
     : [];
 }
 
-/** A date written as `v.isoDate()`, `v.isoTimestamp()` and the like ask. */
-const ISO_DATE = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{3})?)?Z?)?$/;
-
 /** What only values alike have in common: "" for one that is not compared. */
 function kindOf(value: unknown): string {
   if (value === ABSENT || value === undefined || value === null) return EMPTY;
   if (value instanceof Date) return "date";
-  if (typeof value === "string") return ISO_DATE.test(value) ? "iso" : "string";
+  if (typeof value === "string") {
+    return readIso(value) === undefined ? "string" : "iso";
+  }
   return typeof value === "number" || typeof value === "bigint"
     ? typeof value
     : "";
@@ -548,10 +548,9 @@ function share(
   return true;
 }
 
-const HOUR = 3_600_000;
 /** A value at some distance: `size` is between 0 and 1, 0 for the least. */
 function moved(value: unknown, size: number, sign: number): unknown {
-  const time = sign * (Math.ceil(size * 30) * 24 * HOUR || HOUR);
+  const time = sign * (Math.ceil(size * 30) * DAY || DAY / 24);
   if (value instanceof Date) return new Date(value.getTime() + time);
   if (typeof value === "number") {
     const most = Math.max(10, Math.abs(value));
@@ -560,13 +559,9 @@ function moved(value: unknown, size: number, sign: number): unknown {
   if (typeof value === "bigint") {
     return value + BigInt(sign * (Math.ceil(size * 100) || 1));
   }
-  if (typeof value !== "string" || kindOf(value) !== "iso") return undefined;
-  const isUtc = value.endsWith("Z");
-  const date = new Date(isUtc || value.length === 10 ? value : `${value}Z`);
-  date.setTime(date.getTime() + time);
-  if (Number.isNaN(date.getTime())) return undefined;
-  const length = value.length - (isUtc ? 1 : 0);
-  return date.toISOString().slice(0, length) + (isUtc ? "Z" : "");
+  if (typeof value !== "string") return undefined;
+  const from = readIso(value);
+  return from === undefined ? undefined : writeLike(value, from + time);
 }
 
 /** A pattern to change, given the values of another one. */

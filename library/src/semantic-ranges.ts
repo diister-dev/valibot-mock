@@ -1,5 +1,6 @@
 /** Realistic numbers and dates, and the ways to write a date. */
 import type { Faker } from "@faker-js/faker";
+import { DAY, writeIso, YEAR } from "./dates.ts";
 import type { Limits } from "./leaf-number.ts";
 import { intBetween, pickOne, randomOf } from "./random.ts";
 
@@ -26,7 +27,7 @@ export type NumberSense =
   | { readonly among: readonly number[] }
   | { readonly years: readonly [from: number, to: number] };
 
-/** In days from the reference date. */
+/** From the reference date. */
 export type TimeSense = readonly [from: number, to: number];
 
 const CENT = 0.01;
@@ -115,8 +116,6 @@ export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
   ["statuscode", { among: [200, 201, 204, 400, 401, 404, 500] }],
 ];
 
-const YEAR = 365;
-
 export const TIMES: readonly [keys: string, sense: TimeSense][] = [
   [
     "createdat createdon datecreated creationdate creele datecreation updatedat " +
@@ -130,20 +129,18 @@ export const TIMES: readonly [keys: string, sense: TimeSense][] = [
   ],
   [
     "hiredate hiredat joinedat joindate dateembauche membersince",
-    [-10 * YEAR, -30],
+    [-10 * YEAR, -30 * DAY],
   ],
-  ["lastlogin lastloginat lastseen lastseenat lastactiveat", [-30, 0]],
+  ["lastlogin lastloginat lastseen lastseenat lastactiveat", [-30 * DAY, 0]],
   [
     "expiresat expireson expirydate expirationdate validuntil validto duedate " +
       "dueat deadline renewsat renewaldate nextbillingdate trialend trialendsat " +
       "scheduledat scheduledfor echeance dateecheance dateexpiration datelimite",
-    [1, YEAR],
+    [DAY, YEAR],
   ],
-  ["startdate startat startsat datedebut checkin", [-90, 90]],
-  ["enddate endat endsat datefin checkout", [91, YEAR]],
+  ["startdate startat startsat datedebut checkin", [-90 * DAY, 90 * DAY]],
+  ["enddate endat endsat datefin checkout", [91 * DAY, YEAR]],
 ];
-
-export const DAY = 86_400_000;
 
 /** Share of a range that has to be left for it to say something. */
 const TELLING = 0.2;
@@ -190,7 +187,7 @@ export function drawNumber(
 
 export function drawTime([from, to]: TimeSense, faker: Faker): number {
   const now = faker.defaultRefDate().getTime();
-  return now + intBetween(randomOf(faker), from * DAY, to * DAY);
+  return now + intBetween(randomOf(faker), from, to);
 }
 
 /** Names of an instant rather than of a day. */
@@ -213,22 +210,9 @@ export function toKind(
   // 1970 and before, or past what a Date holds: left to the usual way.
   if (Number.isNaN(value.getTime())) return undefined;
   const isInstant = INSTANT.test(words.at(-1) ?? "");
-  switch (kind) {
-    case "number":
-      return isInstant ? value.getTime() : undefined;
-    case "bigint":
-      return isInstant ? BigInt(value.getTime()) : undefined;
-    case "string":
-      return value.toISOString().slice(0, isInstant ? undefined : 10);
-    case "iso_date":
-      return value.toISOString().slice(0, 10);
-    case "iso_date_time":
-      return value.toISOString().slice(0, 16);
-    case "iso_date_time_second":
-      return value.toISOString().slice(0, 19);
-    case "iso_timestamp":
-      return value.toISOString();
-    default:
-      return undefined;
+  if (kind === "number" || kind === "bigint") {
+    return isInstant ? toKind(value.getTime(), kind, words) : undefined;
   }
+  const usual = isInstant ? "iso_timestamp" : "iso_date";
+  return writeIso(value, kind === "string" ? usual : kind);
 }

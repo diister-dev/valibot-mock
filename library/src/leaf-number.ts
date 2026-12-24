@@ -1,5 +1,6 @@
 /** Numbers, bigints and dates within the bounds of a pipe. */
 import type { Faker } from "@faker-js/faker";
+import { YEAR } from "./dates.ts";
 import {
   type Draw,
   drawFrom,
@@ -23,7 +24,6 @@ const LISTED = 512;
 /** Half of the range drawn from when the schema sets no bound. */
 const USUAL = 1000;
 
-export const YEAR = 365 * 86_400_000;
 /** Furthest instant a Date can hold, on both sides of 1970. */
 const LAST_INSTANT = 8.64e15;
 
