@@ -502,26 +502,27 @@ const fixedParts = ({ startsWith, includes, endsWith }: Shape) =>
 
 const fixedLength = (shape: Shape) => fixedParts(shape).length;
 
+const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+
 /** Text matching patterns, or the reason why there is none. */
 function patterned(
   shape: Shape,
   patterns: readonly RegExp[],
 ): Draw<string> | string {
   const { min, max } = characterBounds(shape);
-  const excluded = shape.excludes.map((text) => {
-    const source = text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
-    return new RegExp(
-      text.length === 1 ? `^[^${source}]*$` : `^(?![\\s\\S]*${source})`,
-    );
-  });
+  // Fixed parts are patterns like the others, read as those are.
+  const flags = patterns.some((regex) => /[uv]/.test(regex.flags)) ? "u" : "";
+  const fixed = [
+    ...shape.excludes.map((text) => `^(?![\\s\\S]*${escaped(text)})`),
+    ...(shape.startsWith ? [`^${escaped(shape.startsWith)}`] : []),
+    ...(shape.endsWith ? [`${escaped(shape.endsWith)}$`] : []),
+    ...shape.includes.map(escaped),
+  ].map((source) => new RegExp(source, flags));
   const result = planString({
-    patterns: [...patterns, ...excluded],
+    patterns: [...patterns, ...fixed],
     minLength: min,
     maxLength: max === Infinity ? undefined : max,
     softMaxLength: Math.max(shape.soft, fixedLength(shape) + ROOM),
-    startsWith: shape.startsWith,
-    endsWith: shape.endsWith,
-    includes: shape.includes,
   });
   if ("infeasible" in result) return result.infeasible;
   const { plan } = result;

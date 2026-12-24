@@ -595,7 +595,7 @@ test("a reference date at the edge of what is written gives valid values", () =>
 
 test("a failed pattern is named, and so are the attempts", () => {
   const plan = planOf(
-    text(v.regex(/^(\w)\1{30}$/), v.regex(/^(?!a)[ab]+$/), v.notValue("b")),
+    text(v.regex(/^([a-c])\1{30}$/), v.regex(/^(?!a)[ab]+$/), v.notValue("b")),
   );
   const outcome = () => plan.draw(faker, "code", null);
   const unreachable = planOf(text(v.regex(/^(?=a)b$/)));

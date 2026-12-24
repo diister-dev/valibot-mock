@@ -301,8 +301,8 @@ the generator does not know. None of them falls back to random data.
 A regex-backed string is drawn from the pattern with its quantifiers bounded
 so that the result fits `maxLength`. Most lookarounds and backreferences are
 honoured. Generation fails at once, instead of retrying the whole value, when the
-pattern cannot fit `maxLength`, uses an exotic construct such as `\q{…}`, or when
-`maxRegexAttempts` draws all miss it, as with the contradictory `/^(?!a)a$/`.
+pattern cannot fit `maxLength` or when `maxRegexAttempts` draws all miss it, as
+with the contradictory `/^(?!a)a$/`.
 Give such a field a `fake()` or answer it from `resolve`.
 
 #### Limits
