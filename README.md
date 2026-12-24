@@ -207,13 +207,14 @@ take the name of the array, record, map or set that holds them.
 - `country` and `state` follow the length asked for: `v.length(2)` gives a code.
 - A text whose name says nothing is made of one to three neutral words, or of random
   characters when the name suggests a code (`id`, `token`, `number`…).
-- A number whose name says nothing is not negative, unless the name (`delta`) or the
-  schema allows it. A maximum alone does: add `v.minValue(0)` to `v.maxValue(100)`.
+- A number is not negative, unless its name (`delta`) or the schema asks for it, with
+  `v.minValue(-50)` for one. A maximum alone does not.
 
 Fields of the same object agree: `fullName`, `email` and `username` with `firstName` and
 `lastName`, `slug` with `title`, `maxPrice` with `minPrice`, `updatedAt` with every other
-event, `total` with quantity, price, tax, shipping and discount, and `page`,
-`totalPages` and `hasNext` with each other.
+event, `subtotal` and `total` with the lines of an order, or with quantity, price, tax,
+shipping and discount, and `page`, `totalPages` and `hasNext` with each other. Two
+codes of a country agree, its name and its code do not.
 
 Extend or replace these with `semantics`, or pass `false` to draw random characters and
 numbers instead:
