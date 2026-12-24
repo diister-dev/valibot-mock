@@ -219,16 +219,16 @@ export const compileList: Compile = (head, items, compiler) => {
       if (length === own.length) return result;
       const like = (rest ??= compiler.plan(others, state));
       if (min === own.length && isPassedOver(state, like)) return result;
-      const drawItem = (index: number, key: Key) => {
-        state.path = prefix + index;
-        return run(like, state, key, 0);
-      };
       try {
         if (contents !== null) {
-          fillContents(contents, result, length, state, under, drawItem);
+          fillContents(contents, result, length, state, under, (index, key) => {
+            state.path = prefix + index;
+            return run(like, state, key, 0);
+          });
         } else {
           for (let i = own.length; i < length; i++) {
-            result.push(drawItem(i, under));
+            state.path = prefix + i;
+            result.push(run(like, state, under, 0));
           }
         }
       } catch (error) {

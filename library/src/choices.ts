@@ -1,6 +1,7 @@
 /** Schemas that stand for others: wrappers, unions, variants, lazy ones. */
 import * as v from "valibot";
-import { areDisjoint, isIdentity } from "./identity.ts";
+import { areDisjoint } from "./disjoint.ts";
+import { isIdentity } from "./identity.ts";
 import {
   attempt,
   type Compile,
@@ -157,8 +158,9 @@ export const compileChoice: Compile = (head, items, compiler) => {
     return plan;
   };
   return {
+    // A variant only parses with the first option its discriminator tells.
     proven:
-      isUnchecked(items) && (head.type === "union" || isDiscriminated(head)),
+      isUnchecked(items) && (head.type === "union" || areDisjoint(options)),
     draw: (state, key, mode) => {
       const inner = mode & ~MAY_OMIT;
       let left = eligibleOptions(options, state, inner);
@@ -187,19 +189,6 @@ export const compileChoice: Compile = (head, items, compiler) => {
     },
   };
 };
-
-/**
- * Whether the discriminator of a variant tells its options apart: only then
- * is the option a value was drawn from sure to be the one that parses it.
- */
-function isDiscriminated(variant: AnySchema): boolean {
-  const options = variant.options as AnySchema[];
-  return options.every((option, index) =>
-    options
-      .slice(0, index)
-      .every((earlier) => areDisjoint(earlier, option, [variant.key])),
-  );
-}
 
 export const compileLazy: Compile = (head, items, compiler) => {
   if (head.getter.length > 0) return compileReading(head, items, compiler);

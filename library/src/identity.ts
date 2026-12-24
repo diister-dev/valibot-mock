@@ -5,14 +5,13 @@
  * Every rule is conservative: a value parsed for nothing costs some time, one
  * that should have been parsed is wrong.
  */
+import { areDisjoint } from "./disjoint.ts";
 import {
   type AnySchema,
   CHOICES,
   childrenOf,
-  domainOf,
   factsOf,
   isAltering,
-  isOmittable,
   isScalar,
   isSchema,
   layoutOf,
@@ -98,17 +97,14 @@ function keepsValue(item: PipeItem): boolean {
 /**
  * A choice returns what its FIRST accepting option returns, which may be
  * another one than the value was drawn from, and an object option strips the
- * keys it does not know. That takes two options that accept objects, unless
- * they demand different values of one key.
+ * keys it does not know. That takes two options that accept one same object.
  */
 function choiceChangesNothing(schema: AnySchema): boolean {
   const holders = optionsOf(schema).filter((option) => {
     const { head } = layoutOf(option);
     return !isScalar(head) || HOLDS_OBJECTS.has(head.type);
   });
-  return holders.every((option, index) =>
-    holders.slice(0, index).every((earlier) => areDisjoint(earlier, option)),
-  );
+  return areDisjoint(holders);
 }
 
 /** The options of a choice, those of nested choices included. */
@@ -130,31 +126,3 @@ export const HOLDS_OBJECTS = new Set([
   "promise",
   "function",
 ]);
-
-/**
- * Whether two object schemas demand values of one key that never meet: no
- * value satisfies both. `keys` restricts the search to those keys.
- */
-export function areDisjoint(
-  first: AnySchema,
-  second: AnySchema,
-  keys?: string[],
-): boolean {
-  const { entries } = layoutOf(first).head;
-  const others = layoutOf(second).head.entries;
-  if (!entries || !others) return false;
-  return (keys ?? Object.keys(entries)).some((key) => {
-    const allowed = markersOf(entries[key]);
-    const drawn = markersOf(others[key]);
-    return (
-      allowed !== null &&
-      drawn !== null &&
-      !drawn.some((one) => allowed.includes(one))
-    );
-  });
-}
-
-/** The values an entry lists, when it has to hold one of them. */
-function markersOf(entry: AnySchema): readonly unknown[] | null {
-  return !isSchema(entry) || isOmittable(entry) ? null : domainOf(entry);
-}
