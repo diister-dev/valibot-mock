@@ -10,8 +10,20 @@ import type { Faker } from "@faker-js/faker";
 import { DAY, MEAN_YEAR, readIso } from "./dates.ts";
 import * as fast from "./fast-values.ts";
 import { intBetween, randomOf } from "./random.ts";
-import { type AnySchema, entryNames, factsOf, isOmittable } from "./schema.ts";
-import { joinedOf, type Naming, namingsOf, wordsOf } from "./semantic-names.ts";
+import {
+  BIRTH,
+  CREATED,
+  EMAIL,
+  FIRST_NAME,
+  FULL_NAME,
+  joinedOf,
+  LAST_NAME,
+  type Naming,
+  namingsOf,
+  UPDATED,
+  USERNAME,
+  wordsOf,
+} from "./semantic-names.ts";
 import { toKind } from "./semantic-ranges.ts";
 import {
   type Key,
@@ -20,7 +32,6 @@ import {
   slugOf,
   UNNAMED,
 } from "./semantics.ts";
-import { MAY_OMIT } from "./state.ts";
 
 /**
  * The value of a field given those of its sources, or `undefined` when they
@@ -32,15 +43,15 @@ type Derive = (
   usual: () => unknown,
 ) => string | number | Date | undefined;
 
-interface Rule {
+type Rule = readonly [
   /** Names of the field, without separators. */
-  target: string;
+  target: string,
   /** Names of each source, the preferred ones first. */
-  sources: readonly string[];
+  sources: readonly string[],
+  derive: Derive,
   /** Fields next to which the result would be wrong. */
-  unless?: string;
-  derive: Derive;
-}
+  unless?: string,
+];
 
 const areTexts = (values: readonly unknown[]): values is string[] =>
   values.every((value) => typeof value === "string" && value !== "");
@@ -136,18 +147,7 @@ const amount =
 const sum = amount((a, b) => a + b);
 const product = amount((a, b) => a * b);
 
-const FIRST = "firstname prenom givenname";
-const LAST = "lastname surname familyname nomdefamille nom";
-const FULL = "fullname nomcomplet name nom displayname";
-const EMAIL =
-  "email courriel mail emailaddress adresseemail adressemail adressecourriel";
-const USERNAME = "username pseudo";
-const BIRTH = "birthdate dateofbirth dob birthday datenaissance";
-const CREATED =
-  "createdat createdon datecreated creationdate creele datecreation";
-const UPDATED =
-  "updatedat updatedon modifiedat modifiele misajourle datemodification " +
-  "lastmodified";
+const FULL = `${FULL_NAME} name nom displayname`;
 const ISSUED =
   "issuedat issuedate issuedon invoicedate dateemission datefacture";
 const ORDERED = "orderedat orderdate placedat datecommande";
@@ -162,68 +162,41 @@ const REDUCTION = "discount remise coupon tip refund";
 
 /** Of the rules for a field, the first whose sources are there applies. */
 const RULES: readonly Rule[] = [
-  { target: FULL, sources: [FIRST, LAST], derive: fullName },
-  { target: EMAIL, sources: [FIRST, LAST], derive: fromName(fast.email) },
-  { target: EMAIL, sources: [FULL], derive: fromName(fast.email) },
-  { target: USERNAME, sources: [FIRST, LAST], derive: fromName(fast.username) },
-  { target: USERNAME, sources: [FULL], derive: fromName(fast.username) },
-  { target: "slug", sources: ["title titre name nom"], derive: slug },
-  { target: "age", sources: [BIRTH], derive: age },
-  {
-    target: `${UPDATED} publishedat publieele datepublication`,
-    sources: [CREATED],
-    derive: since,
-  },
-  {
-    target:
-      "deletedat supprimele archivedat closedat canceledat cancelledat " +
+  [FULL, [FIRST_NAME, `${LAST_NAME} nom`], fullName],
+  [EMAIL, [FIRST_NAME, `${LAST_NAME} nom`], fromName(fast.email)],
+  [EMAIL, [FULL], fromName(fast.email)],
+  [USERNAME, [FIRST_NAME, `${LAST_NAME} nom`], fromName(fast.username)],
+  [USERNAME, [FULL], fromName(fast.username)],
+  ["slug", ["title titre name nom"], slug],
+  ["age", [BIRTH], age],
+  [`${UPDATED} publishedat publieele datepublication`, [CREATED], since],
+  [
+    "deletedat supprimele archivedat closedat canceledat cancelledat " +
       "completedat finishedat resolvedat lastlogin lastloginat lastseenat",
-    sources: [`${UPDATED} startedat ${CREATED}`],
-    derive: since,
-  },
-  {
-    target: "paidat paymentdate datepaiement",
-    sources: [`${ISSUED} ${ORDERED} ${CREATED}`],
-    derive: since,
-  },
-  {
-    target: SHIPPED,
-    sources: [`paidat ${ORDERED} ${CREATED}`],
-    derive: since,
-  },
-  {
-    target: "deliveredat datelivraison",
-    sources: [`${SHIPPED} ${ORDERED} ${CREATED}`],
-    derive: since,
-  },
-  {
-    target: "duedate dueat dateecheance echeance",
-    sources: [`${ISSUED} ${CREATED}`],
-    derive: days(15, 60),
-  },
-  {
-    target: "totalpages pagecount",
-    sources: ["page currentpage"],
-    derive: above,
-  },
-  {
-    target: TOTAL,
-    sources: ["quantity qty quantite", "unitprice prixunitaire price prix"],
-    unless: `${SUBTOTAL} ${TAX} ${SHIPPING} ${REDUCTION}`,
-    derive: product,
-  },
-  {
-    target: TOTAL,
-    sources: [SUBTOTAL, TAX, SHIPPING],
-    unless: REDUCTION,
-    derive: sum,
-  },
-  {
-    target: TOTAL,
-    sources: [SUBTOTAL, TAX],
-    unless: REDUCTION,
-    derive: sum,
-  },
+    [`${UPDATED} startedat ${CREATED}`],
+    since,
+  ],
+  [
+    "paidat paymentdate datepaiement",
+    [`${ISSUED} ${ORDERED} ${CREATED}`],
+    since,
+  ],
+  [SHIPPED, [`paidat ${ORDERED} ${CREATED}`], since],
+  ["deliveredat datelivraison", [`${SHIPPED} ${ORDERED} ${CREATED}`], since],
+  [
+    "duedate dueat dateecheance echeance",
+    [`${ISSUED} ${CREATED}`],
+    days(15, 60),
+  ],
+  ["totalpages pagecount", ["page currentpage"], above],
+  [
+    TOTAL,
+    ["quantity qty quantite", "unitprice prixunitaire price prix"],
+    product,
+    `${SUBTOTAL} ${TAX} ${SHIPPING} ${REDUCTION}`,
+  ],
+  [TOTAL, [SUBTOTAL, TAX, SHIPPING], sum, REDUCTION],
+  [TOTAL, [SUBTOTAL, TAX], sum, REDUCTION],
 ];
 
 /** Words that make a field the upper end of the one named with the others. */
@@ -255,28 +228,14 @@ interface Dependence {
   derive: Derive;
 }
 
-/** A {@link Rule} read once and for all. */
-interface Reading {
-  sources: readonly (readonly string[])[];
-  unless: readonly string[];
-  derive: Derive;
-}
-
 /** By the name of the target. Read when the first object is planned. */
-let readings: Map<string, Reading[]> | undefined;
+let rulesOf: Map<string, Rule[]> | undefined;
 
-function readRules(): Map<string, Reading[]> {
-  const read = new Map<string, Reading[]>();
-  for (const { target, sources, unless, derive } of RULES) {
-    const reading: Reading = {
-      sources: sources.map((names) => names.split(" ")),
-      unless: unless?.split(" ") ?? [],
-      derive,
-    };
-    for (const name of target.split(" ")) {
-      const known = read.get(name);
-      if (known === undefined) read.set(name, [reading]);
-      else known.push(reading);
+function readRules(): Map<string, Rule[]> {
+  const read = new Map<string, Rule[]>();
+  for (const rule of RULES) {
+    for (const name of rule[0].split(" ")) {
+      read.set(name, [...(read.get(name) ?? []), rule]);
     }
   }
   return read;
@@ -287,23 +246,21 @@ type Names = ReadonlyMap<string, string>;
 
 function findLink(name: string, names: Names): Dependence | null {
   const words = wordsOf(name);
-  const rules = (readings ??= readRules());
+  const rules = (rulesOf ??= readRules());
   for (let from = 0; from < words.length; from++) {
     const target = from === 0 ? joinedOf(name) : words.slice(from).join("");
-    const applicable = rules.get(target);
-    if (applicable === undefined) continue;
+    const applicable = rules.get(target) ?? [];
     const stem = words.slice(0, from).join("");
     for (const owner of TRANSPARENT.has(stem) ? [stem, ""] : [stem]) {
-      const find = (keys: readonly string[]) => {
-        for (const key of keys) {
-          const found = names.get(owner + key);
-          if (found !== undefined && found !== name) return found;
-        }
-        return undefined;
-      };
-      for (const { sources, unless, derive } of applicable) {
+      const find = (keys: string) =>
+        keys
+          .split(" ")
+          .map((key) => names.get(owner + key))
+          .find((found) => found !== undefined && found !== name);
+      for (const [, sources, derive, unless] of applicable) {
         const found = sources.map(find);
-        if (found.every((one) => one !== undefined) && !find(unless)) {
+        const isWrong = unless !== undefined && find(unless) !== undefined;
+        if (found.every((one) => one !== undefined) && !isWrong) {
           return { sources: found, derive };
         }
       }
@@ -319,7 +276,7 @@ function findLink(name: string, names: Names): Dependence | null {
 }
 
 /** What the fields of an object have to do with each other. */
-export interface Relations {
+interface Relations {
   /** Indices of the entries, each after those it follows from. */
   readonly order: readonly number[];
   /** Whether that is the order they are declared in. */
@@ -329,7 +286,7 @@ export interface Relations {
 }
 
 /** Relations between entries of these names, `null` when there are none. */
-function relate(entries: readonly string[]): Relations | null {
+export function relate(entries: readonly string[]): Relations | null {
   const names = new Map(entries.map((name) => [joinedOf(name), name]));
   const links = entries.map((name) => findLink(name, names));
   if (links.every((link) => link === null)) return null;
@@ -373,37 +330,13 @@ function relate(entries: readonly string[]): Relations | null {
   };
 }
 
-/** The entries of an object schema, by index. */
-export interface Shape {
-  readonly names: readonly string[];
-  /** The mode each is drawn in: see state.ts. */
-  readonly modes: readonly number[];
-  /** What each is drawn under, given the key of what holds them. */
-  keysUnder(holder: Key, semantics: SemanticTable | null): readonly Key[];
-  readonly relations: Relations | null;
-}
-
-export function shapeOf(head: AnySchema): Shape {
-  return (factsOf(head).shape ??= readShape(head));
-}
-
-function readShape(head: AnySchema): Shape {
-  const names = entryNames(head);
-  return {
-    names,
-    // An object sees `constructor` in any object: leaving that key out hands
-    // Object.prototype's to its schema.
-    modes: names.map((name) =>
-      isOmittable(head.entries[name]) && !(name in Object.prototype)
-        ? MAY_OMIT
-        : 0,
-    ),
-    keysUnder: findKeys(names),
-    relations: relate(names),
-  };
-}
-
-function findKeys(names: readonly string[]): Shape["keysUnder"] {
+/**
+ * What the entries of these names are drawn under, given the key of what holds
+ * them.
+ */
+export function keysOf(
+  names: readonly string[],
+): (holder: Key, semantics: SemanticTable | null) => readonly Key[] {
   const namingsUnder = namingsOf(names);
   const unnamed = names.map(() => UNNAMED);
   let known: readonly Naming[] | undefined;

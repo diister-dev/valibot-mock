@@ -1,5 +1,5 @@
 /** Schemas that hold others: objects, tuples, arrays, records, maps, sets. */
-import { shapeOf } from "./coherence.ts";
+import { keysOf, relate } from "./coherence.ts";
 import { fillContents, readContents } from "./contents.ts";
 import { isIdentity } from "./identity.ts";
 import { collectionBounds } from "./leaves.ts";
@@ -16,8 +16,10 @@ import { heightOf } from "./recursion.ts";
 import {
   type AnySchema,
   domainOf,
+  entryNames,
   isAltering,
   isInert,
+  isOmittable,
   isScalar,
   layoutOf,
   type PipeItem,
@@ -29,6 +31,7 @@ import {
   failure,
   isPassedOver,
   isTight,
+  MAY_OMIT,
   recover,
   type State,
   succeed,
@@ -73,15 +76,16 @@ interface Entry {
 }
 
 export const compileObject: Compile = (head, items, compiler) => {
-  const { names, modes, keysUnder, relations } = shapeOf(head);
-  const entries = names.map(
-    (name, index): Entry => ({
-      name,
-      mode: modes[index]!,
-      schema: head.entries[name],
-      plan: undefined,
-    }),
-  );
+  const names = entryNames(head);
+  const keysUnder = keysOf(names);
+  const relations = relate(names);
+  const entries = names.map((name): Entry => {
+    const schema = head.entries[name];
+    // An object sees `constructor` in any object: leaving that key out hands
+    // Object.prototype's to its schema.
+    const mayOmit = isOmittable(schema) && !(name in Object.prototype);
+    return { name, schema, mode: mayOmit ? MAY_OMIT : 0, plan: undefined };
+  });
   /** Where entries are not drawn in the order the schema declares them. */
   const blank: Record<string, unknown> = {};
   for (const name of names) assign(blank, name, undefined);

@@ -3,6 +3,21 @@
  * to, and what the names around it add to the ones that say little alone.
  */
 
+/** Synonyms that several modules read, without separators. */
+export const FIRST_NAME = "firstname prenom givenname";
+export const LAST_NAME = "lastname surname familyname nomdefamille";
+export const FULL_NAME = "fullname nomcomplet";
+export const EMAIL =
+  "email courriel mail emailaddress adresseemail adressemail adressecourriel";
+export const USERNAME = "username pseudo";
+export const BIRTH =
+  "birthdate dateofbirth dob birthday datenaissance datedenaissance";
+export const CREATED =
+  "createdat createdon datecreated creationdate creele datecreation";
+export const UPDATED =
+  "updatedat updatedon modifiedat modifiele misajourle datemodification " +
+  "lastmodified";
+
 interface Name {
   readonly words: readonly string[];
   readonly joined: string;
@@ -179,8 +194,6 @@ const hint = (key: string, near?: string): Hint => ({
   near: near === undefined ? null : setOf(near),
 });
 
-const LAST = "lastname surname familyname nomdefamille";
-const FIRST_NAME = "firstname prenom givenname";
 const PLACE =
   "city ville zipcode zip postalcode postcode codepostal street rue";
 const COMPANY =
@@ -196,18 +209,18 @@ const MONEY =
 
 /** Stronger than the entry around the object. */
 const NAME_BY_ENTRIES = [
-  hint("fullname", LAST),
+  hint("fullname", LAST_NAME),
   hint("lastname", FIRST_NAME),
   hint("company", COMPANY),
   hint("productname", PRODUCT),
 ];
 /** Weaker than it: a company has an email address too. */
 const NAME_BY_CONTACT = [
-  hint("fullname", "email courriel phone telephone avatar password birthdate"),
+  hint("fullname", `${EMAIL} phone telephone avatar password birthdate`),
 ];
 
 const STATE = [hint("@state", PLACE)];
-const TEAM = [hint("@team", `${FIRST_NAME} ${LAST} jobtitle hiredate`)];
+const TEAM = [hint("@team", `${FIRST_NAME} ${LAST_NAME} jobtitle hiredate`)];
 const LINE = [hint("street", PLACE)];
 const UNIT = [hint("@unit", PLACE)];
 const DIGITS = [hint("@digits")];
@@ -230,7 +243,7 @@ const BY_ENTRIES: ReadonlyMap<string, readonly Hint[]> = new Map([
   ["line2", UNIT],
   ["address2", UNIT],
   ["addressline2", UNIT],
-  ["title", [hint("", `${FIRST_NAME} ${LAST}`)]],
+  ["title", [hint("", `${FIRST_NAME} ${LAST_NAME}`)]],
   ["total", TOTAL],
   // That of a language model is below 2.
   ["temperature", [hint("", "model maxtokens topp prompt messages")]],

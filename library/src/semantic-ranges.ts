@@ -3,6 +3,7 @@ import type { Faker } from "@faker-js/faker";
 import { DAY, writeIso, YEAR } from "./dates.ts";
 import type { Limits } from "./leaf-number.ts";
 import { intBetween, pickOne, randomOf } from "./random.ts";
+import { BIRTH, CREATED, UPDATED } from "./semantic-names.ts";
 
 /**
  * The type of value a field takes. That of a string is its format, or
@@ -117,16 +118,8 @@ export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
 ];
 
 export const TIMES: readonly [keys: string, sense: TimeSense][] = [
-  [
-    "createdat createdon datecreated creationdate creele datecreation updatedat " +
-      "updatedon modifiedat modifiele misajourle datemodification lastmodified " +
-      "date timestamp",
-    [-YEAR, 0],
-  ],
-  [
-    "birthdate dateofbirth dob birthday datenaissance datedenaissance",
-    [-80 * YEAR, -18 * YEAR],
-  ],
+  [`${CREATED} ${UPDATED} date timestamp`, [-YEAR, 0]],
+  [BIRTH, [-80 * YEAR, -18 * YEAR]],
   [
     "hiredate hiredat joinedat joindate dateembauche membersince",
     [-10 * YEAR, -30 * DAY],

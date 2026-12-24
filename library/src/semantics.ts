@@ -9,7 +9,17 @@
 import type { Faker } from "@faker-js/faker";
 import * as fast from "./fast-values.ts";
 import type { Limits } from "./leaf-number.ts";
-import { isFlag, keyOf, type Naming, wordsOf } from "./semantic-names.ts";
+import {
+  EMAIL,
+  FIRST_NAME,
+  FULL_NAME,
+  isFlag,
+  keyOf,
+  LAST_NAME,
+  type Naming,
+  USERNAME,
+  wordsOf,
+} from "./semantic-names.ts";
 import {
   drawNumber,
   drawTime,
@@ -75,18 +85,15 @@ const avatar: SemanticGenerator = (f) => f.image.avatar();
 
 const TEXTS: readonly Row[] = [
   // People
-  ["firstname givenname prenom", (f) => fast.firstName(f)],
+  [FIRST_NAME, (f) => fast.firstName(f)],
   ["middlename", (f) => f.person.middleName()],
-  ["lastname surname familyname nomdefamille", (f) => fast.lastName(f)],
+  [LAST_NAME, (f) => fast.lastName(f)],
   [
-    "fullname nomcomplet author auteur cardholder accountholder titulaire",
+    `${FULL_NAME} author auteur cardholder accountholder titulaire`,
     (f) => fast.fullName(f),
   ],
-  ["username pseudo login", (f) => fast.username(f)],
-  [
-    "email mail emailaddress courriel adresseemail adressemail adressecourriel",
-    (f) => fast.email(f),
-  ],
+  [`${USERNAME} login`, (f) => fast.username(f)],
+  [EMAIL, (f) => fast.email(f)],
   [
     "phone telephone mobile phonenumber mobilenumber mobilephone tel fax " +
       "portable numerotelephone numerodetelephone",
