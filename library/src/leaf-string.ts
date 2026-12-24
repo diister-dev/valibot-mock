@@ -144,7 +144,8 @@ function kindOf(pipe: Pipe): SemanticKind {
   const isFree =
     formats.length === 0 &&
     pipe.within(LENGTHS) &&
-    (pipe.change === undefined || targetOf(pipe) === null);
+    (pipe.change === undefined ||
+      (targetOf(pipe)?.type ?? "string") === "string");
   return isFree ? "string" : "constrained";
 }
 
@@ -407,7 +408,12 @@ export function targetOf(
   if (!["transform", "raw_transform"].includes(pipe.change!.type)) return null;
   const next = pipe.rest.find(({ kind }) => kind !== "metadata");
   const asked = next?.kind === "validation" ? typeAsked(next) : next?.type;
-  return asked !== undefined && Object.hasOwn(WRITERS, asked)
+  // Most functions from text to text do with any, but a format is seldom met
+  // by chance: more likely, the function cleans what already is close to it.
+  const isMet =
+    asked === "string" &&
+    !pipe.rest.some(({ requirement }) => requirement instanceof RegExp);
+  return asked !== undefined && !isMet && Object.hasOwn(WRITERS, asked)
     ? { type: asked, isGuessed: true }
     : null;
 }

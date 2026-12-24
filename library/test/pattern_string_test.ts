@@ -231,7 +231,7 @@ test("several patterns, a prefix, a suffix and parts hold together", () => {
     constraints([], { minLength: 5, maxLength: 9 }),
     // An end of the text, a line break and accents are not free text.
     constraints(/^(?:-|$)/, { endsWith: "1" }),
-    constraints([/\n{2,}$/, /.{2}/], { maxLength: 9 }),
+    constraints([/\n{2,}$/, /.{2}/], { minLength: 6, maxLength: 9 }),
     constraints([/^[À-ÿa-z]+$/, /^[ -~]*$/]),
   ];
   for (const input of cases) draws(input);
