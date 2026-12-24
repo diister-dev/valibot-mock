@@ -156,6 +156,41 @@ const SCHEMAS: Record<string, v.GenericSchema> = {
     v.object({ items: v.array(v.string()), count: v.number() }),
     v.check((input) => input.count === input.items.length),
   ),
+  "a count of all the items of several lists, and of each": v.pipe(
+    v.object({
+      teams: v.pipe(
+        v.array(v.object({ members: v.array(v.string()), size: v.number() })),
+        v.minLength(2),
+      ),
+      headcount: v.number(),
+    }),
+    v.check(({ teams }) =>
+      teams.every(({ members, size }) => size === members.length),
+    ),
+    v.check(
+      ({ teams, headcount }) =>
+        headcount === total(teams.map(({ members }) => members.length)),
+    ),
+  ),
+  "a percentage taken off, on lines too": v.pipe(
+    v.object({
+      lines: v.pipe(
+        v.array(v.object({ list: amount(), off: id(), net: v.number() })),
+        v.minLength(2),
+      ),
+      due: v.number(),
+      rate: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+      gross: v.number(),
+    }),
+    v.check(({ lines }) =>
+      lines.every(
+        ({ list, off, net }) => Math.abs(net - list * (1 - off / 100)) < 0.01,
+      ),
+    ),
+    v.check(
+      ({ due, rate, gross }) => Math.abs(gross - due * (1 + rate)) < 0.01,
+    ),
+  ),
   "unique items": v.pipe(
     v.array(v.picklist(["a", "b", "c", "d", "e", "f"])),
     v.minLength(5),

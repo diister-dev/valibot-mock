@@ -463,21 +463,27 @@ function* addUp(links: Links, { random, write }: Tools): Edits {
   const patterns = groupBy(targets, ({ pattern }) => pattern);
   const near = indexBy(links.fields, ({ within }) => within);
   const lines = groupBy(numbers, ({ within }) => within);
-  // The number of items, or the index of one.
-  const counts = links.lists.flatMap(({ items: { length } }) => [
-    length,
-    Math.floor(random() * length),
-  ]);
+  // The number of items, in all the lists of one sort, or the index of one.
+  const sorts = groupBy(links.lists, ({ path }) =>
+    path.replace(/\b\d+\b/g, EVERY),
+  );
+  const counts = sorts.flatMap((lists) => {
+    const count = sum(lists.map(({ items }) => items.length));
+    return [count, Math.floor(random() * count)];
+  });
+  const beside = indexBy(links.lists, ({ path }) => above(path).at(-1) ?? path);
   for (const group of patterns.slice(0, MAX_SUMMED)) {
     // On every line at once, each from the numbers of the same line.
     const totals = group.map((field) => [
-      ...new Set([
-        ...counts,
-        ...durations(near.get(field.within)!),
-        ...totalsOf(field, lines),
-      ]),
+      ...(beside.get(field.within) ?? []).map(({ items }) => items.length),
+      ...counts,
+      ...durations(near.get(field.within)!),
+      ...totalsOf(field, lines),
     ]);
     for (let i = 0; i < totals[0]!.length; i++) {
+      const isNew = (line: number[]) =>
+        Number.isFinite(line[i]) && line.indexOf(line[i]!) === i;
+      if (!totals.some(isNew)) continue;
       if (write(group, (_, index) => totals[index]![i])) yield;
     }
   }
@@ -496,7 +502,7 @@ function* addUp(links: Links, { random, write }: Tools): Edits {
   }
 }
 
-/** Terms whose sign is also tried reversed. */
+/** Terms whose sign is also tried reversed, and that may be a share. */
 const MAX_SIGNED = 3;
 
 /** The time between the first two instants, in days, hours and minutes. */
@@ -531,6 +537,14 @@ function totalsOf(field: Field, all: readonly (readonly Field[])[]): number[] {
     for (let signs = 0; signs < signings; signs++) {
       const signed = terms.map((one, i) => ((signs >> i) & 1 ? -one : one));
       totals.push(...bases.map((base) => base + sum(signed)));
+    }
+    // A share of the others, as a fraction or in percents, added or taken off.
+    const shares = terms.length > 1 ? terms.slice(0, MAX_SIGNED) : [];
+    for (const [i, share] of shares.entries()) {
+      const isShare = share > 0 && share <= 100;
+      const rate = isShare ? share / (share < 1 ? 1 : 100) : Number.NaN;
+      const base = product(terms.filter((_, other) => other !== i));
+      totals.push(base * (1 - rate), base * (1 + rate), base * rate);
     }
   }
   // In cents first, then as the floating point has it.
