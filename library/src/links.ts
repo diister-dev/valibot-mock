@@ -138,8 +138,6 @@ export interface Links {
   fields: Field[];
   /** Those that may change. */
   free: Field[];
-  /** Those of them that the issue names. */
-  named: Field[];
   /**
    * All of them, by preference. The one that follows from the others is the
    * one the issue names, or else the last or the first the check reads.
@@ -184,7 +182,6 @@ export function createLinks(
   return {
     fields,
     free,
-    named,
     targets: [...named, ...others.slice(-1), ...others.slice(0, -1)],
     lists: [...lists].map(([items, path]) => ({ items, path })),
     isFixed,

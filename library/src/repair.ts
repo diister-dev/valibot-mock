@@ -156,12 +156,12 @@ interface Tools {
   random: () => number;
   pick: <T>(from: readonly T[]) => T;
   /**
-   * Gives each field the value `valueOf` has for it, `undefined` standing for
-   * the one it has. False: nothing changes.
+   * Gives each field what `contentFor` has for it, `undefined` standing for the
+   * value it has. False: nothing changes.
    */
   write: (
     fields: readonly Field[],
-    valueOf: (field: Field, index: number) => unknown,
+    contentFor: (field: Field, index: number) => unknown,
   ) => boolean;
   /**
    * Draws a new value: not an empty one if it is to be `filled`, and whatever
@@ -206,9 +206,9 @@ function createTools(
   return {
     random,
     pick: (from) => from[Math.floor(random() * from.length)]!,
-    write: (fields, valueOf) => {
+    write: (fields, contentFor) => {
       const { length } = changes;
-      const values = fields.map(valueOf);
+      const values = fields.map(contentFor);
       for (const [i, field] of fields.entries()) {
         const value = values[i];
         if (value !== undefined && value !== contentOf(field)) {
@@ -275,14 +275,14 @@ const REDRAWS = 6;
 
 /** The fields all at once, then one of them, in turn. */
 function* drawAnew(
-  { named, free }: Links,
+  { free }: Links,
   { pick, redraw }: Tools,
-  isNamed: boolean,
+  named: boolean,
 ): Edits {
   if (free.length === 0) return;
   for (let i = 0; i < REDRAWS; i++) {
-    const some = i % 2 === 0 ? free : [pick(named.length > 0 ? named : free)];
-    if (some.every((field) => redraw(field, { named: isNamed }))) yield;
+    const some = i % 2 === 0 ? free : [pick(free)];
+    if (some.every((field) => redraw(field, { named }))) yield;
   }
 }
 
