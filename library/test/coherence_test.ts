@@ -1,6 +1,7 @@
 /** Fields of one object that agree with each other. */
 import { test } from "node:test";
 import { assert, assertEquals } from "./+assert.ts";
+import { base } from "@faker-js/faker";
 import * as v from "valibot";
 import {
   createMockGenerator,
@@ -320,5 +321,90 @@ test("the page is one of those there are", () => {
     assert(one.page >= 1 && one.page <= Math.max(1, one.totalPages));
     assertEquals(one.hasNextPage, one.page < one.totalPages);
     assertEquals(one.hasPreviousPage, one.page > 1);
+  }
+});
+
+test("a bill comes to what its lines do, in the order declared", () => {
+  const amount = v.number();
+  const line = v.object({ quantity: amount, unitPrice: amount });
+  const entries = {
+    total: amount,
+    subtotal: amount,
+    taxes: amount,
+    items: v.array(line),
+  };
+  for (const order of many(entries)) {
+    const sum = order.items.reduce(
+      (all, one) => all + one.quantity * one.unitPrice,
+      0,
+    );
+    assert(Math.abs(order.subtotal - sum) < 0.011, `${order.subtotal} ${sum}`);
+    assert(Math.abs(order.subtotal + order.taxes - order.total) < 0.011);
+    assert(order.taxes <= order.subtotal * 0.2 + 0.01);
+    assertEquals(Object.keys(order), Object.keys(entries));
+  }
+  const priced = v.object({ ...line.entries, lineTotal: amount });
+  for (const { total, lines } of many({
+    total: amount,
+    lines: v.array(priced),
+  }))
+    assert(
+      Math.abs(lines.reduce((all, one) => all + one.lineTotal, 0) - total) <
+        0.011,
+    );
+});
+
+test("a total next to a page counts, whatever the items hold", () => {
+  const pages = many({
+    items: v.array(v.object({ quantity: v.number(), price: v.number() })),
+    page: v.number(),
+    total: v.number(),
+  });
+  assert(pages.every(({ total }) => Number.isInteger(total)));
+});
+
+test("stays end after they start, journeys arrive after they leave", () => {
+  const dates = {
+    departureDate: v.date(),
+    arrivalDate: v.date(),
+    arrivalTime: v.date(),
+    departureTime: v.date(),
+    dischargeDate: v.date(),
+    admissionDate: v.date(),
+  };
+  for (const one of many(dates)) {
+    assert(one.arrivalDate < one.departureDate);
+    assert(one.departureTime < one.arrivalTime);
+    assert(one.admissionDate < one.dischargeDate);
+  }
+});
+
+test("two codes of a country are of the same one", () => {
+  const code = (size: number) => v.pipe(text, v.length(size));
+  const codes = base.location!.country_code!;
+  const country = { country: code(2), countryCode: code(3) };
+  for (const one of many(country)) {
+    const { alpha3 } = codes.find(({ alpha2 }) => alpha2 === one.country)!;
+    assertEquals(one.countryCode, alpha3);
+  }
+  const same = many({ countryCode: code(2), country: code(2) });
+  assert(same.every((one) => one.country === one.countryCode));
+});
+
+test("a number stays within those that bound it", () => {
+  const number = v.number();
+  const entries = {
+    score: number,
+    minScore: number,
+    maxScore: number,
+    enrolled: number,
+    capacity: number,
+    price: number,
+    compareAtPrice: number,
+  };
+  for (const one of many(entries)) {
+    assert(one.minScore <= one.score && one.score <= one.maxScore);
+    assert(one.enrolled <= one.capacity);
+    assert(one.price <= one.compareAtPrice);
   }
 });

@@ -75,7 +75,7 @@ const AFTER: ReadonlyMap<string, ReadonlySet<string>> = new Map(
     ["limit offset", "page query result item row"],
     ["level niveau", "difficulty access security risk"],
     ["temperature", "air room outdoor indoor outside ambient"],
-    ["score", "test quiz exam quality risk average"],
+    ["score", "test quiz exam quality risk average min max"],
     [
       "color couleur",
       "background border text primary secondary accent theme button font fill " +
@@ -107,8 +107,9 @@ const ABOUT = setOf(
 
 /** Words of a name that is most often one of many codes. */
 const IDENTIFIER = setOf(
-  "id identifier identifiant code key cle token ref reference hash number numero num pin serial " +
-    "secret signature nonce digest checksum cursor nir vin cvv cvc",
+  "id identifier identifiant code key cle token ref reference hash number " +
+    "numero num pin serial secret signature nonce digest checksum cursor nir " +
+    "vin cvv cvc",
 );
 
 /** Whether a name suggests characters rather than words. */
@@ -290,6 +291,7 @@ const NAME_BY_CONTACT = [
 
 const STATE = [hint("@state", PLACE)];
 const TEAM = [hint("@team", `${FIRST_NAME} ${LAST_NAME} jobtitle hiredate`)];
+const VITALS = "heartrate bloodpressure pulse respiratoryrate oxygensaturation";
 const LINE = [hint("street", PLACE)];
 const UNIT = [hint("@unit", PLACE)];
 const DIGITS = [hint("@digits")];
@@ -312,8 +314,14 @@ const BY_ENTRIES: ReadonlyMap<string, readonly Hint[]> = new Map([
   ["addressline2", UNIT],
   ["title", [hint("", `${FIRST_NAME} ${LAST_NAME}`)]],
   ["total", TOTAL],
-  // That of a language model is below 2.
-  ["temperature", [hint("", "model maxtokens topp prompt messages")]],
+  [
+    "temperature",
+    [
+      // That of a language model is below 2.
+      hint("", "model maxtokens topp prompt messages"),
+      hint("bodytemperature", VITALS),
+    ],
+  ],
   ["last4", DIGITS],
   ["cardlast4", DIGITS],
 ]);

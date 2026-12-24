@@ -9,7 +9,7 @@
 import type { Faker } from "@faker-js/faker";
 import { DAY, MEAN_YEAR, readIso } from "./dates.ts";
 import * as fast from "./fast-values.ts";
-import { intBetween, randomOf } from "./random.ts";
+import { intBetween, pickOne, randomOf } from "./random.ts";
 import {
   BIRTH,
   CREATED,
@@ -114,14 +114,16 @@ const since =
     return new Date(intBetween(randomOf(faker), from, to));
   };
 
-const days =
-  (min: number, max: number): Derive =>
+const later =
+  (min: number, max: number, unit: number): Derive =>
   ([source], { faker }) => {
     const from = instantOf(source);
     return from === undefined
       ? undefined
-      : new Date(from + intBetween(randomOf(faker), min, max) * DAY);
+      : new Date(from + intBetween(randomOf(faker), min, max) * unit);
   };
+
+const days = (min: number, max: number) => later(min, max, DAY);
 
 /** A date some days later, or a number that is not lower. */
 const above: Derive = ([source], context) => {
@@ -139,6 +141,17 @@ const above: Derive = ([source], context) => {
   return Math.min(most, Math.round(value * parts) / parts);
 };
 
+/** Between two numbers, or between 0 and the only one. */
+const within: Derive = (sources, { faker }) => {
+  const [low, high] = sources.length > 1 ? sources : [0, sources[0]];
+  if (typeof low !== "number" || typeof high !== "number") return undefined;
+  const parts = Number.isInteger(low) && Number.isInteger(high) ? 1 : 100;
+  const [first, last] = [Math.ceil(low * parts), Math.floor(high * parts)];
+  return first > last
+    ? undefined
+    : intBetween(randomOf(faker), first, last) / parts;
+};
+
 /** Counted since the source, or from the first one to the second one. */
 const elapsed =
   (unit: number): Derive =>
@@ -149,23 +162,50 @@ const elapsed =
     return Math.max(0, Math.floor((to - from) / unit));
   };
 
+/** Amounts are in cents at the finest: 0.1 + 0.2 is 0.3. */
+const cents = (value: number) => Math.round(value * 100) / 100;
+
+/** What the lines of an order come to, `undefined` for any other list. */
+function sumOf(lines: readonly unknown[]): number | undefined {
+  let sum = 0;
+  for (const line of lines) {
+    if (typeof line !== "object" || line === null) return undefined;
+    const numbers = new Map(
+      Object.entries(line).map(([name, value]) => [joinedOf(name), value]),
+    );
+    const find = (names: ReadonlySet<string>) => {
+      for (const name of names) {
+        const value: unknown = numbers.get(name);
+        if (typeof value === "number") return value;
+      }
+      return undefined;
+    };
+    const amount = find(LINE_AMOUNTS);
+    const [quantity, price] = [find(QUANTITIES), find(PRICES)];
+    if (amount !== undefined) sum += amount;
+    else if (quantity !== undefined && price !== undefined) {
+      sum += cents(quantity * price);
+    } else return undefined;
+  }
+  return cents(sum);
+}
+
 /**
- * Computed from numbers alone. The parameters a formula names are needed, the
- * rest of them count for 0 when missing.
+ * Computed from numbers alone, a list of lines being what they come to. The
+ * parameters a formula names are needed, the rest of them count for 0 when
+ * missing.
  */
 const compute =
   (formula: (...numbers: number[]) => number | boolean): Derive =>
   (sources) => {
-    const numbers = sources.map((one, index) =>
-      index < formula.length ? one : (one ?? 0),
-    );
+    const numbers = sources.map((one, index) => {
+      if (Array.isArray(one)) return sumOf(one);
+      return index < formula.length ? one : (one ?? 0);
+    });
     return numbers.every((one) => typeof one === "number")
       ? formula(...numbers)
       : undefined;
   };
-
-/** Amounts are in cents at the finest: 0.1 + 0.2 is 0.3. */
-const cents = (value: number) => Math.round(value * 100) / 100;
 
 /** A rate is out of 1 or out of 100. */
 const share = (rate: number) => (rate > 1 ? rate / 100 : rate);
@@ -182,6 +222,18 @@ const bill = (
       (reduction > net ? (net * reduction) / 100 : reduction),
   );
 
+const RATES = [0.055, 0.1, 0.2];
+
+/** A plausible tax on the amount computed. */
+const taxOn =
+  (formula: (...numbers: number[]) => number): Derive =>
+  (sources, context) => {
+    const net = compute(formula)(sources, context);
+    return typeof net === "number"
+      ? cents(net * pickOne(randomOf(context.faker), RATES))
+      : undefined;
+  };
+
 /** One of the pages counted by the formula. */
 const pageOf =
   (count: (...numbers: number[]) => number): Derive =>
@@ -194,6 +246,15 @@ const pageOf =
 
 const pagesOf = (total: number, size: number) =>
   size > 0 ? Math.ceil(total / size) : 0;
+
+/** The code of the same country, as long as the schema wants it. */
+const sameCountry: Derive = ([code], { faker, room }) => {
+  const codes = faker.rawDefinitions.location?.country_code;
+  const known = codes?.find(
+    ({ alpha2, alpha3 }) => code === alpha2 || code === alpha3,
+  );
+  return room?.min === 3 ? known?.alpha3 : known?.alpha2;
+};
 
 /** The first name of someone whose sex is told, in a word or by a title. */
 const firstNameOf: Derive = ([told], { faker }) => {
@@ -215,11 +276,21 @@ const PAID = "paidat paymentdate datepaiement";
 const TOTAL =
   "total totalamount totalprice linetotal grandtotal montanttotal prixtotal " +
   "montantttc totalttc";
+const LINES =
+  "items lines lineitems orderitems orderlines invoicelines invoiceitems " +
+  "cartitems products articles lignes";
 const SUBTOTAL = "subtotal soustotal montantht totalht";
+const AMOUNT = "amount montant";
+/** What a bill is made on. */
+const NET = `${SUBTOTAL} ${LINES}`;
 const QUANTITY = "quantity qty quantite nights nuits";
 const PRICE = "unitprice prixunitaire pricepernight prixparnuit price prix";
 const RATE = "taxrate vatrate tauxtva";
-const TAX = "tax taxamount vat vatamount tva montanttva";
+const LINE_AMOUNTS = setOf(`${TOTAL} ${SUBTOTAL} ${AMOUNT}`);
+const QUANTITIES = setOf(QUANTITY);
+const PRICES = setOf(PRICE);
+const TAX =
+  "tax taxes taxe totaltax taxamount vat vatamount tva montanttva montanttaxes";
 const ADDED = [
   `?${TAX}`,
   `?${RATE}`,
@@ -230,6 +301,8 @@ const COUNT = "total totalitems totalcount totalresults totalrecords";
 const PAGE_COUNT = "totalpages pagecount";
 const PAGE_SIZE = "pagesize perpage itemsperpage limit";
 const PAGE = "page currentpage pagenumber";
+const COUNTRY = "country pays";
+const COUNTRY_CODE = "countrycode codepays payscode";
 const HIRED = "hiredate hiredat joinedat dateembauche";
 /** Nights are counted between days, whatever the hour. */
 const ARRIVAL = "checkin checkindate startdate arrivaldate datearrivee";
@@ -279,14 +352,46 @@ const RULES: readonly Rule[] = [
     compute((page) => page > 1),
   ],
   ["nights nuits", [ARRIVAL, LEAVING], elapsed(DAY)],
-  [TOTAL, [SUBTOTAL, ...ADDED], compute(bill)],
+  ["departuredate datedepart", ["arrivaldate datearrivee"], days(1, 14)],
+  [
+    "arrivaltime arrivalat arrivesat heurearrivee",
+    ["departuretime departureat departsat heuredepart"],
+    later(1, 12, DAY / 24),
+  ],
+  [
+    "dischargedate dischargedat datesortie",
+    ["admissiondate admittedat dateadmission dateentree"],
+    days(1, 14),
+  ],
+  [COUNTRY_CODE, [COUNTRY], sameCountry],
+  ["score", ["minscore scoremin", "maxscore scoremax"], within],
+  ["score", ["maxscore scoremax"], within],
+  [
+    "enrolled booked registered attendees attendance participants inscrits",
+    ["capacity maxcapacity maxattendees maxparticipants capacite"],
+    within,
+  ],
+  [
+    "compareatprice originalprice regularprice listprice prixbarre",
+    ["price saleprice prix"],
+    above,
+  ],
+  // The items of a page, that `total` counts.
+  [TOTAL, [`${PAGE_SIZE} ${PAGE} ${PAGE_COUNT}`], () => undefined],
+  [TOTAL, [NET, ...ADDED], compute(bill)],
   [
     TOTAL,
     [QUANTITY, PRICE, ...ADDED],
     compute((quantity, price, ...added) => bill(quantity * price, ...added)),
   ],
-  [SUBTOTAL, [QUANTITY, PRICE], compute((a, b) => cents(a * b))],
-  [TAX, [SUBTOTAL, RATE], compute((net, rate) => cents(net * share(rate)))],
+  [SUBTOTAL, [LINES], compute((net) => net)],
+  [`${SUBTOTAL} ${AMOUNT}`, [QUANTITY, PRICE], compute((a, b) => cents(a * b))],
+  [TAX, [NET, RATE], compute((net, rate) => cents(net * share(rate)))],
+  [TAX, [NET], taxOn((net) => net)],
+  [TAX, [QUANTITY, PRICE], taxOn((a, b) => a * b)],
+  [TAX, [`${PRICE} ${AMOUNT}`], taxOn((net) => net)],
+  // At most a fifth of what it is added to.
+  [TAX, [TOTAL], taxOn((total) => total / 1.2)],
 ];
 
 /** Words that make a field the upper end of the one named with the others. */

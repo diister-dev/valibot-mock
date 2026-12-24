@@ -5,7 +5,13 @@
 import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import { blobLeaf, instanceLeaf } from "./leaf-objects.ts";
-import { bigintLeaf, dateLeaf, numberLeaf, readNumber } from "./leaf-number.ts";
+import {
+  atLeast,
+  bigintLeaf,
+  dateLeaf,
+  numberLeaf,
+  readNumber,
+} from "./leaf-number.ts";
 import {
   type Draw,
   drawFrom,
@@ -68,9 +74,18 @@ function suggest(
   faker: Faker,
   attempts: number,
 ): unknown {
+  const isNumeric = kind === "number" || kind === "bigint";
   for (let attempt = 0; attempt < attempts; attempt++) {
-    const value = meaning(faker, kind, limits);
-    if (value === undefined) return undefined;
+    const drawn = meaning(faker, kind, limits);
+    if (drawn === undefined) return undefined;
+    if (isNumeric && type === "string") {
+      // The text of a number, in whole units where decimals are refused.
+      if (accepts(String(drawn))) return String(drawn);
+      const whole = String(Math.round(Number(drawn)));
+      if (accepts(whole)) return whole;
+      continue;
+    }
+    const value = drawn;
     if (typeof value !== type && !(value instanceof Date)) continue;
     if (accepts(value)) return value;
     // A price in whole units, or in cents.
@@ -82,13 +97,48 @@ function suggest(
   return undefined;
 }
 
-/** The opposite of a negative number that nothing asks for. */
-function withoutSign(value: unknown, { limits, accepts }: Field): unknown {
-  const isNegative =
-    (typeof value === "number" || typeof value === "bigint") && value < 0;
-  return isNegative && limits?.min === undefined && accepts(-value)
-    ? -value
-    : value;
+const isNegative = (value: unknown): boolean =>
+  typeof value === "string"
+    ? value.startsWith("-")
+    : (typeof value === "number" || typeof value === "bigint") && value < 0;
+
+const opposite = (value: unknown): unknown =>
+  typeof value === "string" ? value.slice(1) : -(value as number);
+
+/**
+ * Replaces a negative number that a schema allows without asking for it: by
+ * its opposite, or by a draw from 0 on where a maximum refuses that one.
+ * `null` when only the drawn value will do.
+ */
+function unsigned(
+  schema: LeafSchema,
+  items: readonly PipeItem[],
+  defaults: LeafDefaults,
+  { type, kind, accepts, limits }: Field,
+) {
+  if (kind !== "number" && kind !== "bigint") return null;
+  if (limits?.min !== undefined || (limits?.max ?? 1) <= 0) return null;
+  // Few need one: made for the first number that does.
+  let natural: Leaf | null | undefined;
+  return (value: unknown, faker: Faker, path: string): unknown => {
+    if (!isNegative(value)) return value;
+    const other = opposite(value);
+    if (accepts(other)) return other;
+    try {
+      if (natural === undefined) {
+        // In a text, once it is read as a number.
+        const { change } = readPipe(items);
+        const at = type === "string" && change ? items.indexOf(change) + 1 : 0;
+        const asked = items.toSpliced(at, 0, atLeast(0));
+        natural = compile(schema, asked, defaults);
+      }
+      if (natural) return natural.draw(randomOf(faker), faker, path) ?? value;
+    } catch {
+      // A check wants it negative.
+      natural = null;
+    }
+    return value;
+  };
 }
 
 /**
@@ -114,6 +164,7 @@ export function compileLeaf(
   const { draw, kind, accepts, limits, proven } = leaf;
   const field = kind && accepts ? { type, kind, accepts, limits } : null;
   const isTold = field !== null && kind !== "constrained";
+  const natural = field && unsigned(schema, pipe, defaults, field);
   return {
     proven,
     named: field !== null,
@@ -128,7 +179,9 @@ export function compileLeaf(
           if (value !== undefined) return value;
         }
         const value = draw(randomOf(faker), faker, path);
-        return field && meaning?.isPositive ? withoutSign(value, field) : value;
+        return natural && meaning?.isPositive
+          ? natural(value, faker, path)
+          : value;
       } catch (error) {
         throw failure(error, path, type);
       }
