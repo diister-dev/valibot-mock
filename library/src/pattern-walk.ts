@@ -100,10 +100,9 @@ export class Walker {
           break;
         case SPLIT: {
           const options = node.optionsFor(left);
-          if (options.length > 1 && !isSure) {
-            return this.choose(node, options, left, state, text);
-          }
-          node = pickOne(this.random, options);
+          if (options.length === 1) node = options[0]!;
+          else if (isSure) node = pickOne(this.random, options);
+          else return this.choose(node, options, left, state, text);
           continue;
         }
         case START:
@@ -166,7 +165,7 @@ export class Walker {
   private stopOf(node: PatternNode, left: number): number {
     const { next, min, max } = node;
     const { width } = node.chars;
-    if (next.kind === END) return 0;
+    if (next.longest === 0) return 0;
     const most = left - min * width;
     if (min === max) return most;
     const slack = most - next.shortest;
