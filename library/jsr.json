@@ -3,13 +3,23 @@
   "version": "0.1.11",
   "description": "Generate mock data from Valibot schemas",
   "license": "MIT",
-  "exports": "./mod.ts",
+  "exports": {
+    ".": "./mod.ts",
+    "./core": "./core.ts"
+  },
   "imports": {
     "@eslint-community/regexpp": "npm:@eslint-community/regexpp@^4.12.2",
     "@faker-js/faker": "npm:@faker-js/faker@^10.0.0",
     "valibot": "npm:valibot@^1.1.0"
   },
   "publish": {
-    "include": ["mod.ts", "src/**/*.ts", "README.md", "LICENSE", "jsr.json"]
+    "include": [
+      "mod.ts",
+      "core.ts",
+      "src/**/*.ts",
+      "README.md",
+      "LICENSE",
+      "jsr.json"
+    ]
   }
 }

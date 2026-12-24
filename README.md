@@ -408,6 +408,28 @@ locales.th; // Thai
 
 Any other locale can be imported from `@faker-js/faker`.
 
+### Faster imports
+
+`@diister/valibot-mock/core` is the same package without `locales`. It does not
+load their 17 languages, only English, so test files that do not need them start
+faster:
+
+```ts
+import { createMockGenerator } from "@diister/valibot-mock/core";
+```
+
+With another language, load that one alone:
+
+```ts
+import * as v from "valibot";
+import { faker as french } from "@faker-js/faker/locale/fr";
+import { createMockGenerator } from "@diister/valibot-mock/core";
+
+createMockGenerator(v.object({ city: v.string() }), {
+  faker: { locale: french.rawDefinitions }
+});
+```
+
 ## ⬆️ Upgrading from 0.1.x
 
 - A given seed yields different values than before.

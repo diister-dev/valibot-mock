@@ -1,5 +1,5 @@
-import { generateMersenne53Randomizer } from "@faker-js/faker";
 import type { Faker, Randomizer } from "@faker-js/faker";
+import { Faker as FakerClass } from "./faker.ts";
 
 /** Yields numbers in [0, 1), each call consuming one draw. */
 export type Random = () => number;
@@ -14,7 +14,7 @@ export function createRandomizer(): Randomizer {
   let index = 624;
   let seed: number | undefined = Math.ceil(Math.random() * (2 ** 53 - 1));
   // Array seeds are rare: left to faker's own implementation.
-  let fallback: Randomizer | null = null;
+  let fallback: Faker | null = null;
 
   const twist = () => {
     for (let i = 0; i < 624; i++) {
@@ -48,7 +48,7 @@ export function createRandomizer(): Randomizer {
 
   return {
     next: () => {
-      if (fallback) return fallback.next();
+      if (fallback) return fallback.number.float();
       if (seed !== undefined) start();
       const high = draw() >>> 5;
       return (high * 67108864 + (draw() >>> 6)) * 1.1102230246251565e-16;
@@ -58,7 +58,7 @@ export function createRandomizer(): Randomizer {
         fallback = null;
         seed = value;
       } else {
-        fallback = generateMersenne53Randomizer();
+        fallback = new FakerClass({ locale: {} });
         fallback.seed(value);
       }
     },

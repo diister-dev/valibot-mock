@@ -16,6 +16,6 @@
     "allowImportingTsExtensions": false,
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["mod.ts", "src"],
+  "include": ["mod.ts", "core.ts", "src"],
   "exclude": ["test", "bench", "scripts", "example.ts", "**/*_test.ts"]
 }

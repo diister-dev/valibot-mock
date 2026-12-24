@@ -27,6 +27,7 @@
     "dist",
     "src",
     "mod.ts",
+    "core.ts",
     "README.md",
     "LICENSE"
   ],
@@ -34,6 +35,10 @@
     ".": {
       "types": "./dist/mod.d.ts",
       "default": "./dist/mod.js"
+    },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "default": "./dist/core.js"
     },
     "./package.json": "./package.json"
   },

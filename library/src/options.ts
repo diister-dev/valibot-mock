@@ -1,6 +1,6 @@
 /** Checks the options of a generator, and builds what they describe. */
-import { base, en, Faker, mergeLocales } from "@faker-js/faker";
-import type { LocaleDefinition } from "@faker-js/faker";
+import type { Faker as FakerInstance, LocaleDefinition } from "@faker-js/faker";
+import { english, Faker } from "./faker.ts";
 import { createRandomizer } from "./random.ts";
 import { createSemanticTable, type SemanticTable } from "./semantics.ts";
 import type { MockGeneratorOptions, ResolveNode } from "./types.ts";
@@ -104,7 +104,7 @@ const SEEDED_REF_DATE = Date.UTC(2025, 0, 1);
 
 export function createFaker(
   options: MockGeneratorOptions["faker"] = {},
-): Faker {
+): FakerInstance {
   const { locale, randomizer, seed, refDate } = options;
   const faker = new Faker({
     locale: localeChain(locale),
@@ -143,18 +143,19 @@ function readDate(value: Date | string | number): Date {
 const completed = new WeakMap<LocaleDefinition, LocaleDefinition>();
 
 /**
- * The locales of the user, then English for what they lack, then `base`: it
- * alone holds what belongs to no language, such as MIME types.
+ * The locales of the user, then English for what they lack, then what belongs
+ * to no language, such as MIME types.
  */
 function localeChain(
-  locale: LocaleDefinition | LocaleDefinition[] = en,
+  locale: LocaleDefinition | LocaleDefinition[] = english,
 ): LocaleDefinition | LocaleDefinition[] {
   const chosen = Array.isArray(locale) ? locale : [locale];
-  const [first = en] = chosen;
-  if (chosen.length > 1) return [...new Set([...chosen, en, base])];
+  const [first = english] = chosen;
+  if (chosen.length > 1) return [...new Set([...chosen, english])];
+  if (first === english) return english;
   let merged = completed.get(first);
   if (merged === undefined) {
-    merged = mergeLocales([...new Set([first, en, base])]);
+    merged = new Faker({ locale: [first, english] }).rawDefinitions;
     completed.set(first, merged);
   }
   return merged;

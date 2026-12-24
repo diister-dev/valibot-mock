@@ -1,5 +1,5 @@
 /**
- * Every TypeScript example of the README and of `mod.ts` must type-check
+ * Every TypeScript example of the README and of the entry points must type-check
  * against the library, and run. The examples are what users copy, and nothing
  * else notices when one names a function that does not exist.
  *
@@ -12,8 +12,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { faker as french } from "@faker-js/faker/locale/fr";
 import * as v from "valibot";
 import { assert, assertEquals } from "./+assert.ts";
+import * as core from "../core.ts";
 import * as library from "../mod.ts";
 
 const PACKAGE = "@diister/valibot-mock";
@@ -94,12 +96,13 @@ const readme = readFileSync(
 ).replaceAll("\r\n", "\n");
 
 // Comment markers are blanked rather than removed, to keep line numbers.
-const moduleSource = readFileSync(path.join(packageDir, "mod.ts"), "utf8");
-const moduleDocs = moduleSource.replace(/^ \* ?/gm, "");
+const docsOf = (file: string) =>
+  readFileSync(path.join(packageDir, file), "utf8").replace(/^ \* ?/gm, "");
 
 const examples = [
   ...extractExamples("README.md", readme),
-  ...extractExamples("mod.ts", moduleDocs),
+  ...extractExamples("mod.ts", docsOf("mod.ts")),
+  ...extractExamples("core.ts", docsOf("core.ts")),
 ];
 
 /** One program for all the examples, which exist in memory only. */
@@ -123,7 +126,10 @@ function typeCheck(): Map<string, string[]> {
     types: [],
     noUnusedLocals: false,
     noUnusedParameters: false,
-    paths: { [PACKAGE]: [path.join(packageDir, "mod.ts")] },
+    paths: {
+      [PACKAGE]: [path.join(packageDir, "mod.ts")],
+      [`${PACKAGE}/core`]: [path.join(packageDir, "core.ts")],
+    },
   };
   const host = ts.createCompilerHost(compilerOptions);
   const { fileExists, readFile, getSourceFile } = host;
@@ -177,7 +183,12 @@ function run(example: Example): void {
       module: ts.ModuleKind.CommonJS,
     },
   });
-  const modules: Record<string, unknown> = { valibot: v, [PACKAGE]: library };
+  const modules: Record<string, unknown> = {
+    valibot: v,
+    [PACKAGE]: library,
+    [`${PACKAGE}/core`]: core,
+    "@faker-js/faker/locale/fr": { faker: french },
+  };
   const requireModule = (name: string) => {
     assert(name in modules, `unexpected import of "${name}"`);
     return modules[name];
@@ -190,8 +201,8 @@ function run(example: Example): void {
   );
 }
 
-test("examples are found in both sources", () => {
-  for (const file of ["README.md", "mod.ts"]) {
+test("examples are found in every source", () => {
+  for (const file of ["README.md", "mod.ts", "core.ts"]) {
     assert(
       examples.some((example) => example.name.startsWith(`${file}:`)),
       `no example found in ${file}`,
