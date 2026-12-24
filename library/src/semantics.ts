@@ -223,20 +223,22 @@ let vocabulary: Map<string, Sense> | undefined;
 
 function readVocabulary(): Map<string, Sense> {
   const senses = new Map<string, Sense>();
-  const add = (key: string, sense: Sense) =>
-    senses.set(key, { ...senses.get(key), ...sense });
-  for (const [key, text] of [
-    ...Object.entries(DEFAULT_SEMANTICS),
-    ...Object.entries(readRows(INTERNAL)),
-  ]) {
-    add(key, { text });
-  }
-  for (const [keys, number] of NUMBERS) {
-    for (const key of keys.split(" ")) add(key, { number });
-  }
-  for (const [keys, time] of TIMES) {
-    for (const key of keys.split(" ")) add(key, { time });
-  }
+  const add = <K extends keyof Sense>(
+    kind: K,
+    rows: readonly (readonly [keys: string, sense: Sense[K]])[],
+  ) => {
+    for (const [keys, meant] of rows) {
+      for (const key of keys.split(" ")) {
+        let sense = senses.get(key);
+        if (sense === undefined) senses.set(key, (sense = {}));
+        sense[kind] = meant;
+      }
+    }
+  };
+  add("text", TEXTS);
+  add("text", INTERNAL);
+  add("number", NUMBERS);
+  add("time", TIMES);
   return senses;
 }
 

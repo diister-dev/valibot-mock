@@ -14,9 +14,11 @@ const MAX_KEPT = 4096;
 function read(name: string): Name {
   let known = kept.get(name);
   if (known === undefined) {
-    const words = name
-      .normalize("NFD")
-      .replace(/\p{M}/gu, "")
+    // Most names have none, and this takes long to be ready.
+    const plain = /^[ -~]*$/.test(name)
+      ? name
+      : name.normalize("NFD").replace(/\p{M}/gu, "");
+    const words = plain
       .replace(/([a-z\d])([A-Z])/g, "$1 $2")
       .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
       .toLowerCase()

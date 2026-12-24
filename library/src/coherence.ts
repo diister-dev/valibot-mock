@@ -279,7 +279,9 @@ function readRules(): Map<string, Reading[]> {
       derive,
     };
     for (const name of target.split(" ")) {
-      read.set(name, [...(read.get(name) ?? []), reading]);
+      const known = read.get(name);
+      if (known === undefined) read.set(name, [reading]);
+      else known.push(reading);
     }
   }
   return read;
