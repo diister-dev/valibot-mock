@@ -339,7 +339,9 @@ class Planner {
       if (lengths.length === 0) break;
       const kept = this.rehearse(layout, lengths);
       if (kept.length > 0) return kept;
-      if (this.isSpent(layout)) break;
+      // Longer texts are for walks that find no way. Where it is the regexes
+      // that refuse them, they may only take ever longer to do so.
+      if (this.isSpent(layout) || this.rejections > 0) break;
       next = lengths.at(-1)! + 1;
     }
     return [];

@@ -317,14 +317,9 @@ export class GraphBuilder {
         const own = kept.join("") + (add?.raw ?? "");
         return this.alternatives(node.alternatives, next, own, consumes);
       }
-      case "Backreference": {
+      case "Backreference":
         this.exact = false;
-        const text = [node.resolved]
-          .flat()
-          .map((group) => this.bindings.get(group))
-          .find((bound) => bound !== undefined);
-        return this.text(text ?? "", next);
-      }
+        return this.text(this.repeated(node), next);
       case "Assertion":
         return this.assertion(node, next, flags);
       default:
@@ -332,6 +327,12 @@ export class GraphBuilder {
           this.classes(node, flags).map((c) => this.span(c, 1, 1, next)),
         );
     }
+  }
+
+  /** What a backreference stands for. */
+  private repeated({ resolved }: AST.Backreference): string {
+    const bound = [resolved].flat().map((group) => this.bindings.get(group));
+    return bound.find((text) => text !== undefined) ?? "";
   }
 
   private quantifier(
@@ -345,7 +346,10 @@ export class GraphBuilder {
     }
     if (max === 0) return consumes ? this.split([]) : next;
     // Copies that may be empty are left out rather than walked in circles.
-    const isEmptiable = shortestOf(element) === 0;
+    const isEmptiable =
+      element.type === "Backreference"
+        ? this.repeated(element) === ""
+        : shortestOf(element) === 0;
     // Such a copy may still ask something of what is around it.
     if (isEmptiable && least > 0) this.exact = false;
     const min = Math.max(isEmptiable ? 0 : least, consumes ? 1 : 0);

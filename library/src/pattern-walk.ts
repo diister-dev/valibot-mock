@@ -20,6 +20,8 @@ import { intBetween, pickOne, type Random } from "./random.ts";
 
 /** Steps a walk may take before it is given up. */
 const WORK = 20_000;
+/** Steps that running a regex on the text so far, which may backtrack, costs. */
+const LOOK_BEHIND = 100;
 /** States kept from one walk to the next. */
 const MAX_STATES = 5000;
 /** Draws texts that lead from the start of a graph to its end. */
@@ -92,6 +94,7 @@ export class Walker {
           if (left > 0) return null;
           break;
         case BEHIND:
+          this.work -= LOOK_BEHIND;
           if (!node.behind!.test(text)) {
             this.isThorough = false;
             return null;
