@@ -13,7 +13,8 @@ export const EMAIL =
   "email courriel mail emailaddress adresseemail adressemail adressecourriel";
 export const USERNAME = "username pseudo";
 export const BIRTH =
-  "birthdate dateofbirth dob birthday datenaissance datedenaissance";
+  "birthdate dateofbirth dob birthday datenaissance datedenaissance bornon " +
+  "nele neele";
 export const CREATED =
   "createdat createdon datecreated creationdate creele datecreation";
 export const UPDATED =
@@ -58,26 +59,77 @@ export function joinedOf(name: string): string {
   return read(name).joined;
 }
 
-/** Keys that mean something else, or nothing certain, after another word. */
-const ALONE = setOf(
-  "address adresse street login mail mobile portable poste position subject " +
-    "objet content contenu body language langue lang location lieu",
+/**
+ * Keys that mean something else after another word, `skinColor` or `ageLimit`,
+ * unless it is one of these.
+ */
+const AFTER: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  [
+    [
+      "address adresse street rue login mail mobile portable poste position " +
+        "subject objet content contenu body language langue lang location " +
+        "lieu brand marque size taille floor etage region",
+      "",
+    ],
+    ["age", "min max minimum maximum average user customer patient employee"],
+    ["limit offset", "page query result item row"],
+    ["level niveau", "difficulty access security risk"],
+    ["temperature", "air room outdoor indoor outside ambient"],
+    ["score", "test quiz exam quality risk average"],
+    [
+      "color couleur",
+      "background border text primary secondary accent theme button font fill " +
+        "stroke link hover",
+    ],
+    [
+      "width height length depth weight poids",
+      "min max total net gross image screen page item product package box",
+    ],
+  ].flatMap(([keys, words]) =>
+    keys!.split(" ").map((key) => [key, setOf(words!)] as const),
+  ),
 );
 
 /**
- * French nouns come before what tells them apart: `villeNaissance`. So does
- * `total`, before what it counts.
+ * French nouns come before what tells them apart: `villeNaissance`. So do
+ * `total`, before what it counts, and `amount`, before what is done with it.
  */
 const FIRST = setOf(
-  "adresse ville pays telephone courriel prenom prix montant quantite nombre " +
-    "numero date duree total",
+  "adresse ville pays telephone courriel prenom prix montant quantite " +
+    "numero date duree total amount",
 );
 
 /** Last words that make another thing of what comes before: `villeId`. */
 const ABOUT = setOf(
   "id ids uuid type code count statut status verifie verifiee valide unite " +
-    "format range devise ip mac",
+    "unit currency tier label format range devise ip mac",
 );
+
+/** Words of a name that is most often one of many codes. */
+const IDENTIFIER = setOf(
+  "id identifier identifiant code key cle token ref reference hash number numero num pin serial " +
+    "secret signature nonce digest checksum cursor nir vin cvv cvc",
+);
+
+/** Whether a name suggests characters rather than words. */
+export function isIdentifier(words: readonly string[]): boolean {
+  const last = words.at(-1) ?? "";
+  return (
+    IDENTIFIER.has(words[0] ?? "") ||
+    [last, ...singularsOf(last)].some((word) => IDENTIFIER.has(word))
+  );
+}
+
+const SIGNED = setOf(
+  "temperature latitude longitude lat lng lon altitude elevation coordinates " +
+    "coords offset balance solde delta change diff difference variation " +
+    "ecart growth profit gain margin x y z dx dy",
+);
+
+/** Whether a number of that name is as likely to be negative. */
+export function isSigned(words: readonly string[]): boolean {
+  return words.some((word) => SIGNED.has(word));
+}
 
 /** What bears a name, by the word before `name` or the entry around it. */
 const NAMED = new Map(
@@ -116,6 +168,8 @@ const NAMED = new Map(
 /** Forms of a word without the mark of its plural. */
 function singularsOf(word: string): string[] {
   if (!word.endsWith("s") || word.endsWith("ss")) return [];
+  // French employees, not the plural of a salary.
+  if (word === "salaries") return ["salarie"];
   const forms = [word.slice(0, -1)];
   if (word.endsWith("ies")) forms.push(`${word.slice(0, -3)}y`);
   if (word.endsWith("es")) forms.push(word.slice(0, -2));
@@ -133,8 +187,18 @@ function bearerOf(word: string | undefined): string | undefined {
 
 const isName = (word: string) => word === "name" || word === "nom";
 
-/** Participles tell a past instant: `shippedAt`, `readAt`. */
 const PARTICIPLE = /ed$|^(sent|paid|read|seen|begun|made|won|lost|held|built)$/;
+const EXPECTED = setOf("scheduled expected estimated planned");
+
+/** Participles tell a past instant: `shippedAt`, `readAt`. */
+export function isPast(words: readonly string[]): boolean {
+  const [participle = "", at] = words.slice(-2);
+  return (
+    at === "at" && PARTICIPLE.test(participle) && !EXPECTED.has(participle)
+  );
+}
+
+const COUNTED = setOf("nombre nb");
 
 /**
  * The known key a name comes down to: the name itself, or its longest ending
@@ -148,18 +212,22 @@ export function keyOf(
   const { length } = words;
   if (length === 0) return null;
   const last = words[length - 1]!;
+  // `nombreSalaries`, `numberOfGuests`: whatever they are.
+  const isCounted =
+    COUNTED.has(words[0]!) || (words[0] === "number" && words[1] === "of");
+  if (isCounted && length > 1) return "nombre";
   const endings = [last, ...singularsOf(last)];
   for (let from = 0; from < length; from++) {
     const start = words.slice(from, -1).join("");
     for (const ending of endings) {
       const key = start + ending;
-      if (knows(key) && (from === 0 || !ALONE.has(key))) return key;
+      const isKept =
+        from === 0 || (AFTER.get(key)?.has(words[from - 1]!) ?? true);
+      if (isKept && knows(key)) return key;
     }
   }
   if (isName(last)) return bearerOf(words[length - 2]) ?? "@name";
-  if (last === "at" && PARTICIPLE.test(words[length - 2] ?? "")) {
-    return "createdat";
-  }
+  if (isPast(words)) return "createdat";
   // `pricePerNight`, `ratingMax`.
   const end = EDGE.has(last) ? length - 1 : words.lastIndexOf("per");
   if (end > 0) return keyOf(words.slice(0, end), knows);
@@ -195,7 +263,8 @@ const hint = (key: string, near?: string): Hint => ({
 });
 
 const PLACE =
-  "city ville zipcode zip postalcode postcode codepostal street rue";
+  "city ville zipcode zip postalcode postcode codepostal street rue country " +
+  "pays countrycode";
 const COMPANY =
   "siret siren vatnumber numerotva industry legalname raisonsociale " +
   "employeecount";
@@ -232,8 +301,6 @@ const BY_ENTRIES: ReadonlyMap<string, readonly Hint[]> = new Map([
   ["nom", NAME_BY_ENTRIES],
   ["displayname", [...NAME_BY_ENTRIES, ...NAME_BY_CONTACT]],
   ["state", STATE],
-  ["region", STATE],
-  ["province", STATE],
   ["county", STATE],
   ["departement", STATE],
   ["department", TEAM],

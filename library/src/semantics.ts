@@ -8,13 +8,14 @@
  */
 import type { Faker } from "@faker-js/faker";
 import * as fast from "./fast-values.ts";
-import type { Limits } from "./leaf-number.ts";
 import { PLAIN } from "./schema.ts";
 import {
   EMAIL,
   FIRST_NAME,
   FULL_NAME,
   isFlag,
+  isIdentifier,
+  isSigned,
   keyOf,
   LAST_NAME,
   type Naming,
@@ -26,12 +27,13 @@ import {
   drawTime,
   NUMBERS,
   type NumberSense,
+  type Room,
   type SemanticKind,
   TIMES,
   type TimeSense,
   toKind,
 } from "./semantic-ranges.ts";
-import { characters, pickOne, randomOf, uuid } from "./random.ts";
+import { characters, intBetween, pickOne, randomOf, uuid } from "./random.ts";
 
 /** What a semantic generator may return. */
 export type SemanticValue = string | number | bigint | boolean | Date;
@@ -50,24 +52,27 @@ export function normalizeSemanticKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z]/g, "");
 }
 
+/** Draws a text, a shorter form of it where `room` asks for one. */
+type DrawText = (faker: Faker, room?: Room) => string;
+
 /** One generator under several keys, separated by spaces. */
-type Row = [keys: string, generator: SemanticGenerator];
+type Row = [keys: string, draw: DrawText];
 
 const LETTERS_AND_DIGITS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const code =
-  (length: number): SemanticGenerator =>
+  (length: number): DrawText =>
   (f) =>
     characters(randomOf(f), length, LETTERS_AND_DIGITS);
 const digits =
-  (length: number): SemanticGenerator =>
+  (length: number): DrawText =>
   (f) =>
     characters(randomOf(f), length, "0123456789");
 const noise =
-  (length: number): SemanticGenerator =>
+  (length: number): DrawText =>
   (f) =>
     characters(randomOf(f), length);
 const oneOf =
-  (values: string): SemanticGenerator =>
+  (values: string): DrawText =>
   (f) =>
     pickOne(randomOf(f), values.split(" "));
 
@@ -81,8 +86,21 @@ export function slugOf(text: string): string | undefined {
     ?.join("-");
 }
 
-const image: SemanticGenerator = (f) => f.image.url();
-const avatar: SemanticGenerator = (f) => f.image.avatar();
+/** Whether only a code of two or three letters fits. */
+const isShort = (room?: Room) => (room?.max ?? Infinity) <= 3;
+const countryCode: DrawText = (f, room) =>
+  f.location.countryCode(room?.min === 3 ? "alpha-3" : "alpha-2");
+const state: DrawText = (f, room) =>
+  f.location.state({ abbreviated: isShort(room) });
+
+const sex: DrawText = (f, room) => {
+  const drawn = f.person.sexType();
+  // `female` takes six letters.
+  return (room?.max ?? 6) < 6 ? drawn[0]!.toUpperCase() : drawn;
+};
+
+const image: DrawText = (f) => f.image.url();
+const avatar: DrawText = (f) => f.image.avatar();
 
 const TEXTS: readonly Row[] = [
   // People
@@ -100,11 +118,25 @@ const TEXTS: readonly Row[] = [
       "portable numerotelephone numerodetelephone",
     (f) => fast.phoneNumber(f),
   ],
-  ["jobtitle position poste", (f) => fast.jobTitle(f)],
+  ["gender sex sexe", sex],
+  ["civilite honorific", (f) => f.person.prefix()],
+  [
+    "jobtitle position poste occupation profession metier",
+    (f) => fast.jobTitle(f),
+  ],
   // Places
   ["city ville location lieu birthplace lieunaissance", (f) => fast.city(f)],
-  ["country pays", (f) => f.location.country()],
-  ["countrycode codepays", (f) => f.location.countryCode()],
+  [
+    "country pays",
+    (f, room) => (isShort(room) ? countryCode(f, room) : f.location.country()),
+  ],
+  ["countrycode codepays payscode", countryCode],
+  ["region province", state],
+  ["statecode", (f) => f.location.state({ abbreviated: true })],
+  [
+    "streetnumber housenumber buildingnumber numerorue numerovoie",
+    (f) => f.location.buildingNumber(),
+  ],
   [
     "address adresse street rue streetaddress addressline homeaddress " +
       "workaddress billingaddress shippingaddress deliveryaddress " +
@@ -116,8 +148,15 @@ const TEXTS: readonly Row[] = [
   // Companies and products
   [
     "company entreprise organization organisation societe employer employeur " +
-      "raisonsociale",
+      "raisonsociale brand marque",
     (f) => fast.companyName(f),
+  ],
+  [
+    "industry",
+    oneOf(
+      "Healthcare Finance Retail Education Manufacturing Technology " +
+        "Transport Energy Construction Hospitality",
+    ),
   ],
   ["productname nomproduit", (f) => f.commerce.productName()],
   ["category categorie", (f) => f.commerce.department()],
@@ -213,7 +252,7 @@ export const DEFAULT_SEMANTICS: Readonly<Record<string, SemanticGenerator>> =
 const INTERNAL: readonly Row[] = [
   // Names something without pretending to know what.
   ["@name", (f) => fast.phrase(f, 2, 2)],
-  ["@state", (f) => f.location.state()],
+  ["@state", state],
   ["@unit", (f) => f.location.secondaryAddress()],
   ["@team", (f) => f.person.jobArea()],
   ["@digits", digits(4)],
@@ -221,7 +260,7 @@ const INTERNAL: readonly Row[] = [
 
 /** What a key means, by the type of the value. */
 interface Sense {
-  text?: SemanticGenerator;
+  text?: DrawText;
   number?: NumberSense;
   time?: TimeSense;
 }
@@ -250,38 +289,79 @@ function readVocabulary(): Map<string, Sense> {
   return senses;
 }
 
-/**
- * Draws a value of a kind; `undefined` when the name says nothing of values of
- * that kind, or of those within the limits.
- */
-export type Meaning = (
+/** What the name of an entry says of its value. */
+export interface Meaning {
+  /**
+   * Draws a value of a kind, `above` another one if need be; `undefined` when
+   * the name says nothing of values of that kind, or of those within `room`.
+   */
+  (faker: Faker, kind: SemanticKind, room?: Room, above?: number): unknown;
+  /** Whether a number is negative only where the schema asks for it. */
+  isPositive?: boolean;
+}
+
+/** Past this length, characters are as good a filling as words. */
+const LONGEST = 1_000;
+
+/** One to three words, or characters for what is most often an identifier. */
+function neutral(
   faker: Faker,
-  kind: SemanticKind,
-  limits?: Limits<number>,
-) => unknown;
+  { min = 0, max = Infinity, usual = 20 }: Room,
+  isCode: boolean,
+): string | undefined {
+  const random = randomOf(faker);
+  const longest = Math.min(max, Math.max(min, usual));
+  if (!(min <= longest) || min > LONGEST) return undefined;
+  if (isCode) {
+    const shortest = Math.max(min, Math.min(longest, 8));
+    return characters(random, intBetween(random, shortest, longest));
+  }
+  let text = fast.words(faker, 1);
+  let left = intBetween(random, 0, 2);
+  while (left-- > 0 || text.length < min) {
+    const longer = `${text} ${fast.words(faker, 1)}`;
+    if (longer.length > longest && text.length >= min) break;
+    text = longer;
+  }
+  // Without a space at the end, which `trim()` would take away.
+  return text.length > longest
+    ? text.slice(0, longest).replace(/ $/, "a")
+    : text;
+}
+
+/** Draws of a text before its length is taken for wrong. */
+const TEXT_ATTEMPTS = 4;
 
 function express(
   { text, number, time }: Sense,
   words: readonly string[],
 ): Meaning {
   const isImage = text === image || text === avatar;
-  const isText = text !== undefined && !isFlag(words);
-  return (faker, kind, limits) => {
-    if (isText && (kind === "string" || (isImage && kind === "url"))) {
+  const isFree = text === undefined || isFlag(words);
+  const isCode = isIdentifier(words);
+  const meaning: Meaning = (faker, kind, room = ANY, above) => {
+    if (!isFree && (kind === "string" || (isImage && kind === "url"))) {
+      const { min = 0, max = Infinity } = room;
       try {
-        return text(faker);
+        for (let attempt = 0; attempt < TEXT_ATTEMPTS; attempt++) {
+          const drawn = text(faker, room);
+          if (drawn.length >= min && drawn.length <= max) return drawn;
+        }
       } catch {
         // Some locales have no states, or no postal codes.
-        return undefined;
       }
+    } else if (number && (kind === "number" || kind === "bigint")) {
+      const drawn = drawNumber(number, faker, room, above);
+      return drawn === undefined ? undefined : toKind(drawn, kind, words);
     }
-    if (number !== undefined && (kind === "number" || kind === "bigint")) {
-      const value = drawNumber(number, faker, limits);
-      return value === undefined ? undefined : toKind(value, kind, words);
-    }
-    return time && toKind(new Date(drawTime(time, faker)), kind, words);
+    if (time) return toKind(new Date(drawTime(time, faker)), kind, words);
+    return kind === "string" ? neutral(faker, room, isCode) : undefined;
   };
+  meaning.isPositive = !isSigned(words);
+  return meaning;
 }
+
+const ANY: Room = { min: undefined, max: undefined };
 
 /** An entry, as the values below it are told of it. */
 export interface Key {
@@ -371,21 +451,21 @@ function createTable(custom: Custom): SemanticTable {
  * name comes down to: one given for `email` serves `customerEmail` too.
  */
 function findKey({ name, known }: Naming, custom: Custom): Key {
+  if (name === "") return NO_KEY;
   const senses = (vocabulary ??= readVocabulary());
   const words = wordsOf(name);
   const found = known ?? keyOf(words, (one) => senses.has(one)) ?? "";
-  const sense = senses.get(found);
-  const builtIn = sense === undefined ? null : express(sense, words);
   const own = [normalizeSemanticKey(name), found].find((one) =>
     custom.has(one),
   );
-  if (own === undefined) return { ...createKey(name), meaning: builtIn };
-  const generator = custom.get(own);
+  const generator = own === undefined ? undefined : custom.get(own);
+  // Taken out of the table, a key says no more than an unknown one.
+  const isRemoved = own !== undefined && generator === undefined;
+  const builtIn = express((!isRemoved && senses.get(found)) || {}, words);
   return {
     ...createKey(name),
-    meaning:
-      generator === undefined ? null : preferring(generator, own, builtIn),
-    isCustom: true,
+    meaning: generator ? preferring(generator, own!, builtIn) : builtIn,
+    isCustom: own !== undefined,
   };
 }
 
@@ -396,9 +476,9 @@ function findKey({ name, known }: Naming, custom: Custom): Key {
 function preferring(
   generator: SemanticGenerator<SemanticValue>,
   key: string,
-  builtIn: Meaning | null,
+  builtIn: Meaning,
 ): Meaning {
-  return (faker, kind, limits) => {
+  const meaning: Meaning = (faker, kind, room, above) => {
     if (PLAIN.has(kind)) {
       const value: unknown = generator(faker);
       const type = value instanceof Date ? "date" : typeof value;
@@ -413,6 +493,8 @@ function preferring(
       if (type === kind) return value;
     }
     // Made for a field of the same name and of another type.
-    return builtIn === null ? undefined : builtIn(faker, kind, limits);
+    return builtIn(faker, kind, room, above);
   };
+  meaning.isPositive = builtIn.isPositive!;
+  return meaning;
 }

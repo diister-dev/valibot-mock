@@ -5,13 +5,7 @@
 import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import { blobLeaf, instanceLeaf } from "./leaf-objects.ts";
-import {
-  bigintLeaf,
-  dateLeaf,
-  type Limits,
-  numberLeaf,
-  readNumber,
-} from "./leaf-number.ts";
+import { bigintLeaf, dateLeaf, numberLeaf, readNumber } from "./leaf-number.ts";
 import {
   type Draw,
   drawFrom,
@@ -27,7 +21,7 @@ import {
 } from "./leaf-pipe.ts";
 import { stringLeaf, targetOf, typeAsked } from "./leaf-string.ts";
 import { characters, intBetween, randomOf } from "./random.ts";
-import type { SemanticKind } from "./semantic-ranges.ts";
+import type { Room, SemanticKind } from "./semantic-ranges.ts";
 import type { Meaning } from "./semantics.ts";
 
 export type { LeafDefaults, LeafSchema } from "./leaf-pipe.ts";
@@ -64,7 +58,7 @@ interface Field {
   type: string;
   kind: SemanticKind;
   accepts: (value: unknown) => boolean;
-  limits: Limits<number> | undefined;
+  limits: Room | undefined;
 }
 
 /** A value that a name suggests and the schema accepts, or `undefined`. */
@@ -86,6 +80,15 @@ function suggest(
     }
   }
   return undefined;
+}
+
+/** The opposite of a negative number that nothing asks for. */
+function withoutSign(value: unknown, { limits, accepts }: Field): unknown {
+  const isNegative =
+    (typeof value === "number" || typeof value === "bigint") && value < 0;
+  return isNegative && limits?.min === undefined && accepts(-value)
+    ? -value
+    : value;
 }
 
 /**
@@ -124,7 +127,8 @@ export function compileLeaf(
           const value = suggest(meaning, field, faker, SEMANTIC_ATTEMPTS);
           if (value !== undefined) return value;
         }
-        return draw(randomOf(faker), faker, path);
+        const value = draw(randomOf(faker), faker, path);
+        return field && meaning?.isPositive ? withoutSign(value, field) : value;
       } catch (error) {
         throw failure(error, path, type);
       }
@@ -211,10 +215,18 @@ function compile(
 
 /** A name has nothing to add to a list of values. */
 function named(leaf: Leaf, kind: SemanticKind, pipe: Pipe): Leaf {
-  if (listed(pipe.input)) return leaf;
-  return kind === "number" && pipe.input.length > 0
-    ? { ...leaf, kind, ...readNumber(pipe) }
-    : { ...leaf, kind, accepts: pipe.accepts };
+  const { input, accepts } = pipe;
+  if (listed(input)) return leaf;
+  if (input.length > 0 && (kind === "number" || kind === "bigint")) {
+    const { limits, accepts: judge } = readNumber(pipe);
+    return {
+      ...leaf,
+      kind,
+      limits,
+      accepts: kind === "number" ? judge : accepts,
+    };
+  }
+  return { ...leaf, kind, accepts };
 }
 
 /** A schema of any type, those that hold others drawn by the caller. */

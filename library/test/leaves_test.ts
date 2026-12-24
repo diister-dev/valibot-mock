@@ -741,7 +741,7 @@ test("a seed gives the same values again, across plans", () => {
   }
   // Shared by every runtime the suite runs on.
   assertEquals(drawMany(v.string(), 7).slice(0, 3), [
-    "7",
+    "7u",
     "y00RIDhoD",
     "l2j4vKNXs4z",
   ]);

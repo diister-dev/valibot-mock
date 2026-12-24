@@ -28,6 +28,14 @@ export type NumberSense =
   | { readonly among: readonly number[] }
   | { readonly years: readonly [from: number, to: number] };
 
+/**
+ * What the schema leaves to a number, or to the length of a string: `usual` is
+ * then the longest one drawn without being asked for more.
+ */
+export interface Room extends Limits<number> {
+  usual?: number;
+}
+
 /** From the reference date. */
 export type TimeSense = readonly [from: number, to: number];
 
@@ -40,6 +48,8 @@ const CENT = 0.01;
 export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
   ["id identifiant", [1, 1_000_000, 1]],
   ["age", [18, 80, 1]],
+  ["childage childrenage ageenfant", [0, 17, 1]],
+  ["petage", [0, 15, 1]],
   // Money
   [
     "price amount cost fee subtotal unitprice prix montant tarif cout frais " +
@@ -47,21 +57,37 @@ export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
     [5, 500, CENT],
   ],
   ["tax vat tva", [1, 100, CENT]],
+  [
+    "shipping shippingcost shippingfee deliveryfee fraislivraison fraisport " +
+      "tip pourboire",
+    [2, 30, CENT],
+  ],
+  ["rent loyer", [400, 3_000, 10]],
   ["discount remise", [5, 50, 1]],
   ["salary salaire", [25_000, 120_000, 100]],
+  ["monthlysalary salairemensuel", [1_500, 8_000, 50]],
+  [
+    "hourlysalary hourlywage hourlyrate salairehoraire tauxhoraire",
+    [12, 90, 0.5],
+  ],
   ["revenue budget chiffreaffaires", [10_000, 1_000_000, 100]],
   ["cents centimes", [500, 50_000, 1]],
   // Quantities
   ["quantity qty quantite", [1, 10, 1]],
   ["stock inventory", [0, 200, 1]],
-  ["count nombre", [0, 100, 1]],
+  ["count", [0, 100, 1]],
+  ["nombre", [1, 10, 1]],
   ["total", [1, 500, 1]],
   [
     "views vues likes downloads followers clicks shares visits impressions",
     [0, 10_000, 1],
   ],
-  ["guests adults passengers voyageurs", [1, 6, 1]],
-  ["bedrooms bathrooms rooms", [1, 5, 1]],
+  ["guests adults passengers seats voyageurs adultes", [1, 6, 1]],
+  ["children enfants", [0, 4, 1]],
+  ["nights nuits", [1, 14, 1]],
+  ["bedrooms bathrooms rooms chambres", [1, 5, 1]],
+  ["familysize householdsize partysize groupsize teamsize", [1, 10, 1]],
+  ["floor etage", [0, 10, 1]],
   ["capacity capacite", [10, 200, 1]],
   ["attempts retries tentatives", [0, 5, 1]],
   // Shares and marks
@@ -71,11 +97,13 @@ export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
     [0, 100, 1],
   ],
   [
-    "ratio taxrate vatrate interestrate conversionrate successrate errorrate " +
-      "discountrate completionrate openrate clickrate growthrate tauxtva " +
+    "ratio interestrate conversionrate successrate errorrate " +
+      "discountrate completionrate openrate clickrate growthrate " +
       "tauxinteret tauxconversion exchangerate tauxchange",
     [0, 1, CENT],
   ],
+  ["taxrate vatrate tauxtva", [0.02, 0.25, CENT]],
+  ["creditscore", [300, 850, 1]],
   ["rating stars", [1, 5, 0.1]],
   // Time
   ["year annee", { years: [-10, 0] }],
@@ -105,12 +133,16 @@ export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
     [1, 200, 1],
   ],
   ["temperature", [-10, 35, 0.1]],
+  ["bodytemperature", [36, 40, 0.1]],
+  ["shoesize pointure", [35, 47, 1]],
+  ["streetnumber housenumber buildingnumber numerorue numerovoie", [1, 200, 1]],
   ["filesize sizebytes bytes", [1_000, 5_000_000, 1]],
   // Ranks and technical numbers
   ["order ordre rank rang position index", [1, 20, 1]],
   ["priority level niveau version", [1, 5, 1]],
   ["page currentpage totalpages pagecount", [1, 10, 1]],
   ["pagesize perpage limit", { among: [10, 20, 25, 50, 100] }],
+  ["timezoneoffset utcoffset", { among: [-480, -300, 0, 60, 120, 330] }],
   ["offset", { among: [0, 10, 20, 50, 100] }],
   ["tokens", [10, 4_000, 1]],
   ["port", [1024, 65_535, 1]],
@@ -141,41 +173,41 @@ const TELLING = 0.2;
 /**
  * Draws from the part of a range that is within the limits of the schema.
  * `undefined` when next to nothing is left of it: prices go from 5 to 500, but
- * not where the schema wants less than 6.
+ * not where the schema wants less than 6. A value `above` another one is drawn
+ * however little is left.
  */
 export function drawNumber(
   sense: NumberSense,
   faker: Faker,
-  limits?: Limits<number>,
+  limits?: Room,
+  above?: number,
 ): number | undefined {
   const random = randomOf(faker);
-  if ("among" in sense) return pickOne(random, sense.among);
+  const { min: least = -Infinity, max: most = Infinity } = limits ?? {};
+  const floor = above === undefined ? least : Math.max(least, above);
+  if ("among" in sense) {
+    const left = sense.among.filter((one) => one >= floor && one <= most);
+    return left.length === 0 ? undefined : pickOne(random, left);
+  }
+  let [min, max, step = 1] = "years" in sense ? sense.years : sense;
   if ("years" in sense) {
-    const [from, to] = sense.years;
     const year = faker.defaultRefDate().getUTCFullYear();
-    return year + intBetween(random, from, to);
+    [min, max] = [year + min, year + max];
   }
-  const [min, max, step] = sense;
-  let [low, high] = [min, max];
-  if (limits !== undefined) {
-    const { min: least = -Infinity, max: most = Infinity } = limits;
-    low = Math.max(min, least);
-    high = Math.min(max, most);
-    const enough = TELLING * Math.min(max - min, most - least);
-    // Written so that NaN is refused.
-    if (!(high - low >= enough)) return undefined;
-  }
+  const low = Math.max(min, floor);
+  const high = Math.min(max, most);
+  const enough =
+    above === undefined ? TELLING * Math.min(max - min, most - least) : 0;
+  // Written so that NaN is refused.
+  if (!(high - low >= enough)) return undefined;
   // Dividing gives the closest double to the decimal, multiplying may not.
-  if (step < 1) {
-    const parts = Math.round(1 / step);
-    return (
-      intBetween(random, Math.ceil(low * parts), Math.floor(high * parts)) /
-      parts
-    );
-  }
-  return (
-    intBetween(random, Math.ceil(low / step), Math.floor(high / step)) * step
-  );
+  const parts = step < 1 ? Math.round(1 / step) : 1;
+  const unit = step < 1 ? 1 : step;
+  const first = Math.ceil((low * parts) / unit);
+  const last = Math.floor((high * parts) / unit);
+  return first > last
+    ? undefined
+    : (intBetween(random, first, last) * unit) / parts;
 }
 
 export function drawTime([from, to]: TimeSense, faker: Faker): number {

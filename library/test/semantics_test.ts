@@ -5,6 +5,7 @@
  */
 import { test } from "node:test";
 import { assert, assertEquals, assertNotEquals } from "./+assert.ts";
+import { base } from "@faker-js/faker";
 import * as v from "valibot";
 import {
   createMockGenerator,
@@ -182,14 +183,14 @@ test("semantics — strings: exact keys, endings and French compounds", () => {
   }
 });
 
-test("semantics — strings: names that only contain a known word stay random", () => {
+test("semantics — strings: names that only contain a known word get neutral ones", () => {
   const keys =
     "emailVerified cityCount addressType walletAddress hasPhone sendMail " +
     "emailTemplate imageAlt programmingLanguage dateFormat velocity airport " +
     "lookAt format candidate telephoneVerifie";
   for (const key of keys.split(" ")) {
     for (const value of draw(key, v.string())) {
-      assert(/^[A-Za-z\d]{0,20}$/.test(value), `${key}: ${value}`);
+      assert(/^[a-z]+( [a-z]+){0,2}$/.test(value), `${key}: ${value}`);
     }
   }
 });
@@ -446,4 +447,90 @@ test("semantics — numbers and dates are the same in every runtime", () => {
     createdAt: "2024-09-25T04:16:00.949Z",
     alpha: 197.32,
   });
+});
+
+test("semantics — a word before it changes what a number or a text is", () => {
+  const cases: [keys: string, min: number, max: number][] = [
+    ["childAge childrenAges", 0, 17],
+    ["nombreSalaries nombreEnfants", 1, 10],
+    ["creditScore", 300, 850],
+    ["hourlySalary", 12, 90],
+    ["bodyTemperature", 36, 40],
+    ["familySize partySize", 1, 10],
+    ["shoeSize", 35, 47],
+    ["numeroRue", 1, 200],
+    ["vatRate", 0.02, 0.25],
+  ];
+  for (const [keys, min, max] of cases) {
+    for (const key of keys.split(" ")) {
+      for (const value of draw(key, v.number())) {
+        assert(value >= min && value <= max, `${key}: ${value}`);
+      }
+    }
+  }
+  for (const key of ["skinColor", "eyeColor", "hairColor"]) {
+    assert(draw(key, v.string()).every((color) => !color.startsWith("#")));
+  }
+  assert(draw("themeColor", v.string()).every((one) => one.startsWith("#")));
+  assert(draw("numeroRue", v.string()).every((one) => /^\d+$/.test(one)));
+  for (const key of ["bornOn", "neLe"]) {
+    assert(draw(key, v.date()).every((one) => one.getUTCFullYear() < 2008));
+  }
+});
+
+test("semantics — a country or a state takes the code that fits", () => {
+  for (const size of [2, 3]) {
+    const code = v.pipe(v.string(), v.length(size));
+    for (const key of ["country", "countryCode", "pays"]) {
+      const codes = draw(key, code);
+      const known = base.location!.country_code!.map((one) =>
+        size === 2 ? one.alpha2 : one.alpha3,
+      );
+      assert(
+        codes.every((one) => known.includes(one)),
+        `${key}: ${codes}`,
+      );
+    }
+  }
+  const states = draw("stateCode", v.string());
+  assert(states.every((one) => /^[A-Z]{2}$/.test(one)));
+});
+
+test("semantics — an unknown name gets words, or characters for a code", () => {
+  const words = /^[a-z]+( [a-z]+){0,2}$/;
+  assert(draw("diagnosis", v.string()).every((one) => words.test(one)));
+  for (const key of ["seatNumber", "fiscalIdentifier", "sessionNonce"]) {
+    assert(
+      draw(key, v.string()).every((one) => /^[A-Za-z\d]{8,20}$/.test(one)),
+      key,
+    );
+  }
+  for (const [min, max] of [
+    [0, 1],
+    [1, 3],
+    [40, 45],
+  ] as const) {
+    const sized = v.pipe(v.string(), v.minLength(min), v.maxLength(max));
+    for (const one of draw("diagnosis", sized)) {
+      assert(one.length >= Math.max(1, min) && one.length <= max, one);
+      assertEquals(one, one.trim());
+    }
+  }
+  assert(
+    draw("diagnosis", v.pipe(v.string(), v.maxLength(0))).every(
+      (one) => one === "",
+    ),
+  );
+  const distinct = v.pipe(v.set(v.pipe(v.string(), v.length(1))), v.size(30));
+  assertEquals(draw("diagnosis", distinct)[0]!.size, 30);
+});
+
+test("semantics — an unknown number is negative only where asked for", () => {
+  const values = draw("thickness", v.number());
+  assert(values.every((one) => one >= 0));
+  const signed = (schema: v.GenericSchema<number>, key: string) =>
+    draw(key, schema).some((one) => (one as number) < 0);
+  assert(signed(v.number(), "delta"));
+  assert(signed(v.pipe(v.number(), v.minValue(-50)), "thickness"));
+  assert(signed(v.pipe(v.number(), v.maxValue(-1)), "thickness"));
 });

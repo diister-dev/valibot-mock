@@ -3,10 +3,9 @@
  * values that meet it.
  */
 import { english, Faker } from "./faker.ts";
-import type { Limits } from "./leaf-number.ts";
 import { fixedRandom, type Random } from "./random.ts";
 import { isInert, isScalar, type PipeItem, setOf } from "./schema.ts";
-import type { SemanticKind } from "./semantic-ranges.ts";
+import type { Room, SemanticKind } from "./semantic-ranges.ts";
 
 /** A schema node, read for the fields its type defines. */
 export interface LeafSchema {
@@ -42,8 +41,8 @@ export interface Leaf<T = unknown> {
    */
   kind?: SemanticKind;
   accepts?: (value: unknown) => boolean;
-  /** Bounds of a number, for one to be drawn within them. */
-  limits?: Limits<number>;
+  /** Bounds of a number, or of the length of a text. */
+  limits?: Room;
 }
 
 /** Prepares a way to draw, or tells why there is none. */
