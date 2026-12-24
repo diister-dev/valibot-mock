@@ -385,11 +385,13 @@ test("what follows from a repaired field is drawn again", () => {
 
 test("a check that no name suits costs their meaning to its fields alone", () => {
   const schema = v.pipe(
-    v.object({ city: v.string(), age: v.number() }),
+    v.object({ ...account.entries, city: v.string(), age: v.number() }),
+    v.check((input) => input.password === input.confirm),
     v.check((input) => input.age > 100),
   );
-  for (const { city } of draw(schema, 40))
-    assert(/^[^\d]{3,}$/.test(city), city);
+  for (const { city } of draw(schema, 40)) {
+    assert(/^\D{3,}$/.test(city), city);
+  }
 });
 
 test("reading a method of the value draws no field of that name", () => {
@@ -425,7 +427,7 @@ test("a hopeless check costs little more than its attempts", () => {
     return JSON.stringify(value) === "";
   }, "refused");
   // The edits, and as many calls to watch what the check reads.
-  assert(count(v.pipe(row, reading)) <= 330, `${calls} calls`);
+  assert(count(v.pipe(row, reading)) <= 410, `${calls} calls`);
   const rows = v.pipe(v.array(row), v.minLength(8), reading);
-  assert(count(rows) <= 330, `${calls} calls`);
+  assert(count(rows) <= 410, `${calls} calls`);
 });

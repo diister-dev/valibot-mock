@@ -83,10 +83,11 @@ export function repair(
   const isUsual = drawn >= first && drawn < last;
   if (!isUsual && drawn !== namedDraws(state)) return false;
   const { path, refusal } = state;
-  const strategy: Strategy = isUsual
-    ? (links, tools) => edits(links, tools, isPatient ? REDRAWS : 1)
-    : (links, tools) => drawAnew(links, tools, 2 * REDRAWS, false);
-  const repaired = edit(plan, state, key, value, strategy);
+  const redraws = {
+    named: isPatient || !isUsual ? REDRAWS : 1,
+    unnamed: isUsual ? 0 : 2 * REDRAWS,
+  };
+  const repaired = edit(plan, state, key, value, redraws);
   record.vain = repaired ? 0 : record.vain + 1;
   state.path = path;
   // The error to report is that of the draw, not that of an edit.
@@ -99,7 +100,7 @@ function edit(
   state: State,
   key: Key,
   value: object,
-  strategy: Strategy,
+  redraws: Redraws,
 ): boolean {
   const { path } = state;
   const pipe = itemsOf(plan.schema);
@@ -127,7 +128,7 @@ function edit(
     const links = createLinks(plan, state, key, value, issues[0]!, reads);
     const changes: Change[] = [];
     const tools = createTools(plan, state, changes);
-    for (const _ of strategy(links, tools)) {
+    for (const _ of edits(links, tools, redraws)) {
       if (--left < 0 || ++state.refusals > MAX_REFUSALS) return false;
       if (isValid(plan, state, value)) {
         const from = changes.length;
@@ -204,7 +205,12 @@ interface Tools {
 }
 
 type Edits = Generator<void, void, void>;
-type Strategy = (links: Links, tools: Tools) => Edits;
+
+/** Draws of the fields alone, with and without what their names suggest. */
+interface Redraws {
+  named: number;
+  unnamed: number;
+}
 
 /** One made to the value. */
 interface Change {
@@ -283,9 +289,10 @@ function follow(
 }
 
 /** Every edit worth a try, those that favour no value first. */
-function* edits(links: Links, tools: Tools, redraws: number): Edits {
+function* edits(links: Links, tools: Tools, redraws: Redraws): Edits {
   yield* reorder(links, tools);
-  yield* drawAnew(links, tools, redraws, true);
+  yield* drawAnew(links, tools, redraws.named, true);
+  yield* drawAnew(links, tools, redraws.unnamed, false);
   yield* fillOrEmpty(links, tools);
   yield* tellApart(links, tools);
   yield* addUp(links, tools);
