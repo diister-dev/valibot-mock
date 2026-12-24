@@ -41,7 +41,7 @@ function mayHoldDates(schema: AnySchema): boolean {
  * of other classes, those that extend `Date` too, are shared: nothing tells
  * how to copy them. `copies` holds those made: a hook's value may be cyclic.
  */
-function copyDates(
+export function copyDates(
   value: unknown,
   copies = new Map<unknown, unknown>(),
 ): unknown {

@@ -1,0 +1,380 @@
+/**
+ * Checks that link several fields are met by editing the values drawn: always
+ * where that is possible, without touching what a hook supplied, and without
+ * replacing the values of a check that chance meets.
+ */
+import { test } from "node:test";
+import * as v from "valibot";
+import {
+  createMockGenerator,
+  fake,
+  MockGenerationError,
+  type MockGeneratorOptions,
+  SKIP,
+} from "../mod.ts";
+import { assert, assertEquals, assertThrows } from "./+assert.ts";
+
+const password = () => v.pipe(v.string(), v.minLength(8));
+const amount = () => v.pipe(v.number(), v.minValue(0), v.maxValue(1000));
+const id = () => v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(10));
+const optional = () => v.optional(v.pipe(v.string(), v.minLength(1)));
+const isUnique = (values: any[]) => new Set(values).size === values.length;
+const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+function draw<T extends v.GenericSchema>(
+  schema: T,
+  count: number,
+  options: MockGeneratorOptions = {},
+): v.InferOutput<T>[] {
+  return Array.from({ length: count }, (_, seed) =>
+    createMockGenerator(schema, { faker: { seed }, ...options }).generate(),
+  );
+}
+
+const account = v.object({ password: password(), confirm: v.string() });
+const span = v.object({ start: v.date(), end: v.date() });
+
+/** Schemas whose values, all identities, are parsed again. */
+const SCHEMAS: Record<string, v.GenericSchema> = {
+  "a confirmation, forwarded": v.pipe(
+    account,
+    v.forward(
+      v.partialCheck(
+        [["password"], ["confirm"]],
+        (input) => input.password === input.confirm,
+      ),
+      ["confirm"],
+    ),
+  ),
+  "a confirmation, checked on the whole": v.pipe(
+    account,
+    v.check((input) => input.password === input.confirm),
+  ),
+  "a nested field, reported by a raw check": v.pipe(
+    v.object({ user: account }),
+    v.rawCheck(({ dataset, addIssue }) => {
+      if (!dataset.typed) return;
+      const { user } = dataset.value;
+      if (user.password === user.confirm) return;
+      addIssue({
+        path: [
+          {
+            type: "object",
+            origin: "value",
+            input: dataset.value,
+            key: "user",
+            value: user,
+          },
+        ],
+      });
+    }),
+  ),
+  "several checks": v.pipe(
+    v.object({
+      ...account.entries,
+      ...span.entries,
+      email: v.optional(v.pipe(v.string(), v.email())),
+      phone: v.optional(v.string()),
+    }),
+    v.check((input) => input.password === input.confirm),
+    v.check((input) => input.start < input.end),
+    v.check((input) => !!input.email || !!input.phone),
+  ),
+  "one check of several things": v.pipe(
+    v.object({ ...account.entries, ...span.entries }),
+    v.check((i) => i.password === i.confirm && i.start < i.end),
+  ),
+  "a chain of numbers": v.pipe(
+    v.object({ min: v.number(), max: v.number(), usual: v.number() }),
+    v.check((input) => input.min < input.usual && input.usual < input.max),
+  ),
+  "a bounded duration": v.pipe(
+    span,
+    v.check((input) => input.end > input.start),
+    v.check((input) => +input.end - +input.start <= 3_600_000 * 8),
+  ),
+  "one field out of five": v.pipe(
+    v.object({
+      a: optional(),
+      b: optional(),
+      c: optional(),
+      d: optional(),
+      e: optional(),
+    }),
+    v.check((input) => Object.values(input).filter(Boolean).length === 1),
+  ),
+  "fields that another one requires": v.pipe(
+    v.object({
+      type: v.literal("company"),
+      name: v.nullish(v.string()),
+      vat: v.nullish(v.string()),
+      address: v.nullish(v.object({ city: v.string() })),
+      contact: v.nullish(v.string()),
+    }),
+    v.check(
+      ({ type, ...others }) =>
+        type !== "company" ||
+        [others.name, others.vat, others.address, others.contact].every(
+          (value) => value != null,
+        ),
+    ),
+  ),
+  "an invoice": v.pipe(
+    v.object({
+      lines: v.pipe(
+        v.array(v.object({ price: amount(), quantity: id() })),
+        v.minLength(1),
+      ),
+      shipping: amount(),
+      total: v.number(),
+    }),
+    v.check(({ lines, shipping, total: all }) => {
+      const sum = total(lines.map((line) => line.price * line.quantity));
+      return Math.abs(sum + shipping - all) < 0.01;
+    }),
+  ),
+  "shares of 100 %": v.pipe(
+    v.array(v.object({ share: v.pipe(v.number(), v.integer()) })),
+    v.minLength(2),
+    v.check((items) => total(items.map((item) => item.share)) === 100),
+  ),
+  "a count": v.pipe(
+    v.object({ items: v.array(v.string()), count: v.number() }),
+    v.check((input) => input.count === input.items.length),
+  ),
+  "unique items": v.pipe(
+    v.array(v.picklist(["a", "b", "c", "d", "e", "f"])),
+    v.minLength(5),
+    v.check(isUnique),
+  ),
+  "unique ids": v.pipe(
+    v.array(v.object({ id: id(), name: v.string() })),
+    v.minLength(6),
+    v.check((items) => isUnique(items.map((item) => item.id))),
+  ),
+  "periods in order": v.pipe(
+    v.array(v.object({ from: v.number(), to: v.number() })),
+    v.minLength(4),
+    v.check((items) =>
+      items.every(
+        ({ from, to }, i) => from < to && (i === 0 || items[i - 1]!.to <= from),
+      ),
+    ),
+  ),
+  "references to a list": v.pipe(
+    v.object({
+      users: v.array(v.object({ id: v.pipe(v.string(), v.uuid()) })),
+      posts: v.pipe(
+        v.array(v.object({ author: v.pipe(v.string(), v.uuid()) })),
+        v.minLength(1),
+      ),
+    }),
+    v.check(({ users, posts }) =>
+      posts.every(({ author }) => users.some((user) => user.id === author)),
+    ),
+  ),
+  "as many answers as questions": v.pipe(
+    v.object({ questions: v.array(v.string()), answers: v.array(v.number()) }),
+    v.check((input) => input.questions.length === input.answers.length),
+  ),
+  "the options of an intersection": v.intersect([
+    v.pipe(
+      account,
+      v.check((input) => input.password === input.confirm),
+    ),
+    v.object({ id: v.number() }),
+  ]),
+  "the options of a variant": v.pipe(
+    v.variant("kind", [
+      v.object({ kind: v.literal("text"), one: v.string(), two: v.string() }),
+      v.object({ kind: v.literal("size"), one: v.number(), two: v.number() }),
+    ]),
+    v.check((input) => input.one === input.two),
+  ),
+  "a checked object in each item": v.object({
+    rows: v.pipe(
+      v.array(
+        v.pipe(
+          account,
+          v.check((input) => input.password === input.confirm),
+        ),
+      ),
+      v.length(5),
+    ),
+  }),
+};
+
+for (const [name, schema] of Object.entries(SCHEMAS)) {
+  test(`meets ${name}`, () => {
+    for (const value of draw(schema, 40)) assert(v.is(schema, value));
+  });
+}
+
+test("the seed decides of the repairs", () => {
+  for (const name of ["several checks", "an invoice", "unique ids"]) {
+    const values = () =>
+      createMockGenerator(SCHEMAS[name]!, {
+        faker: { seed: 3 },
+      }).generateMany(60);
+    assertEquals(values(), values());
+  }
+});
+
+test("the transformations are applied to the repaired input", () => {
+  const time = v.pipe(
+    v.string(),
+    v.isoTimestamp(),
+    v.transform((text) => new Date(text)),
+  );
+  const schema = v.pipe(
+    v.object({
+      from: time,
+      to: time,
+      mail: v.pipe(v.string(), v.email(), v.toLowerCase()),
+      again: v.pipe(v.string(), v.email(), v.toLowerCase()),
+    }),
+    v.check((input) => input.from < input.to),
+    // Under other names than those of the input.
+    v.transform((input) => ({ x: input.mail, y: input.again, ...input })),
+    v.transform(({ x, y, from, to }) => ({ x, y, range: [from, to] })),
+    v.check((input) => input.x === input.y),
+  );
+  for (const { x, y, range } of draw(schema, 40)) {
+    assertEquals(x, y);
+    assert(range[0]! < range[1]!);
+  }
+});
+
+test("what a hook supplies stays, its siblings follow", () => {
+  const start = new Date("2090-01-01");
+  const faked = v.pipe(
+    v.object({
+      start: v.pipe(
+        v.date(),
+        fake(() => start),
+      ),
+      end: v.date(),
+    }),
+    v.check((input) => input.start < input.end),
+  );
+  for (const value of draw(faked, 40)) assert(value.start === start);
+
+  const first = v.pipe(
+    v.object({ one: password(), two: password() }),
+    v.check((input) => input.one === input.two),
+  );
+  for (const hooked of ["one", "two"]) {
+    const values = draw(first, 10, {
+      resolve: ({ path }) => (path === hooked ? "from the hook" : SKIP),
+    });
+    for (const value of values) {
+      assertEquals(value, { one: "from the hook", two: "from the hook" });
+    }
+  }
+
+  const budget = v.pipe(
+    v.object({
+      total: v.number(),
+      items: v.pipe(v.array(v.object({ cost: amount() })), v.minLength(3)),
+    }),
+    v.check(
+      (input) => total(input.items.map((item) => item.cost)) === input.total,
+    ),
+  );
+  const values = draw(budget, 20, {
+    resolve: ({ path }) => (path === "total" ? 250 : SKIP),
+  });
+  for (const value of values) assertEquals(value.total, 250);
+});
+
+test("hooks that contradict the check fail, and are not overruled", () => {
+  const schema = v.pipe(
+    v.object({ one: v.string(), two: v.string(), three: v.string() }),
+    v.check((input) => input.one === input.two, "not the same"),
+  );
+  const error = assertThrows(
+    () =>
+      draw(schema, 1, {
+        resolve: ({ path }) => (["one", "two"].includes(path) ? path : SKIP),
+      }),
+    MockGenerationError,
+    "not the same",
+  );
+  assertEquals(error.path, "");
+});
+
+test("a check that chance meets keeps the values chance gives", () => {
+  const ordered = v.pipe(
+    span,
+    v.check((input) => input.start <= input.end),
+  );
+  for (const value of draw(ordered, 300)) assert(value.start < value.end);
+
+  // Three digits out of ten.
+  const third = v.pipe(
+    v.object({ digit: id(), other: v.string() }),
+    v.check((input) => input.digit % 3 === 0),
+  );
+  const generator = createMockGenerator(third, { faker: { seed: 1 } });
+  const counts = new Map<number, number>();
+  for (const { digit } of generator.generateMany(900)) {
+    counts.set(digit, (counts.get(digit) ?? 0) + 1);
+  }
+  for (const digit of [3, 6, 9]) {
+    const count = counts.get(digit) ?? 0;
+    assert(count > 240 && count < 360, `${digit}: ${count} of 900`);
+  }
+});
+
+test("a repaired field keeps the meaning of its name", () => {
+  const schema = v.object({
+    email: v.pipe(v.array(v.string()), v.length(4), v.check(isUnique)),
+  });
+  const generator = createMockGenerator(schema, {
+    faker: { seed: 1 },
+    semantics: {
+      email: (faker) => `${faker.string.fromCharacters("abcde")}@x.org`,
+    },
+  });
+  for (const { email } of generator.generateMany(50)) {
+    for (const one of email) assert(one.endsWith("@x.org"), one);
+  }
+});
+
+test("reading a method of the value draws no field of that name", () => {
+  const schema = v.pipe(
+    v.objectWithRest({ one: v.string(), two: v.string() }, v.string()),
+    v.check((input) => input.hasOwnProperty("one") && input.one === input.two),
+  );
+  for (const value of draw(schema, 20)) {
+    assert(!Object.hasOwn(value, "hasOwnProperty"));
+  }
+});
+
+test("a hopeless check costs little more than its attempts", () => {
+  let calls = 0;
+  const count = (schema: v.GenericSchema) => {
+    calls = 0;
+    const generator = createMockGenerator(schema, { faker: { seed: 1 } });
+    assertThrows(() => generator.generate(), MockGenerationError, "refused");
+    return calls;
+  };
+  const row = v.object({
+    text: optional(),
+    size: v.number(),
+    price: v.number(),
+    from: v.date(),
+    to: v.date(),
+  });
+  // It reads nothing, which takes two calls to know: nothing is edited.
+  const blind = v.check<any, string>(() => ++calls === 0, "refused");
+  assertEquals(count(v.pipe(row, blind)), 102);
+  const reading = v.check<any, string>((value) => {
+    calls++;
+    return JSON.stringify(value) === "";
+  }, "refused");
+  // The edits, and as many calls to watch what the check reads.
+  assert(count(v.pipe(row, reading)) <= 310, `${calls} calls`);
+  const rows = v.pipe(v.array(row), v.minLength(8), reading);
+  assert(count(rows) <= 310, `${calls} calls`);
+});

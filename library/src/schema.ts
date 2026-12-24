@@ -3,6 +3,7 @@
  * what a type holds and which transformations leave a value alone. Schemas are
  * taken to be immutable, and are never written to.
  */
+import type { Shape } from "./coherence.ts";
 import type { FakeGenerators } from "./fake.ts";
 import type { Compiler, Plan } from "./plan.ts";
 import type { Height } from "./recursion.ts";
@@ -33,6 +34,8 @@ export interface Facts {
   /** By set of refused empty values. */
   heights?: Height[];
   target?: AnySchema;
+  /** Of an object schema. */
+  shape?: Shape;
   /** Of a lazy schema: whether its values may hold others of its own. */
   recursive?: boolean;
   /** The latest plans, one per compiler. */

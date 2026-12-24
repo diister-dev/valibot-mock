@@ -10,6 +10,7 @@
 import { messageOf, MockGenerationError, shown } from "./errors.ts";
 import { getFakeGenerator, getFakeHint } from "./fake.ts";
 import type { LeafDefaults } from "./leaves.ts";
+import { repair } from "./repair.ts";
 import {
   type AnySchema,
   isAltering,
@@ -44,6 +45,7 @@ export type Draw = (state: State, key: string, mode: number) => unknown;
 
 export interface Plan {
   readonly schema: AnySchema;
+  readonly compiler: Compiler;
   readonly draw: Draw;
   /** Every drawn value passes the whole schema. */
   readonly proven: boolean;
@@ -101,6 +103,7 @@ export function createPlan(
   const { draw, proven } = compile(head, items, compiler, schema);
   return {
     schema,
+    compiler,
     draw,
     proven,
     transforms: items.some(isAltering),
@@ -162,7 +165,7 @@ export function run(
  * Refused draws allowed below one outermost checked node. Checked nodes
  * nested in one another multiply their attempts: this bounds the product.
  */
-const MAX_REFUSALS = 500_000;
+export const MAX_REFUSALS = 500_000;
 
 /**
  * Refusals of a value that holds others after which its own checks are not
@@ -190,10 +193,15 @@ function drawChecked(
         : ignoringNames(state, () => plan.draw(state, key, mode));
     // An entry left out is not parsed by its object either.
     if (value === ABSENT || isValid(plan, state, value)) {
+      if (state.memory.refused.size > 0) state.memory.refused.delete(plan);
       state.nesting--;
       return value;
     }
     if (++state.refusals > MAX_REFUSALS) break;
+    if (repair(plan, state, key, value, attempt + 1)) {
+      state.nesting--;
+      return value;
+    }
   }
   throw exhausted(plan, state);
 }
@@ -326,6 +334,8 @@ function hookError(
 
 function supplied(value: unknown, state: State): unknown {
   if (typeof value === "object" && value !== null) state.foreign = true;
+  // Where a value may be refused, and repaired: not this part of it.
+  if (state.nesting > 0) (state.supplied ??= new Set()).add(state.path);
   return value;
 }
 

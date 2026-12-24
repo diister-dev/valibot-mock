@@ -290,8 +290,19 @@ pattern cannot fit `maxLength`, uses an exotic construct such as `\q{…}`, or w
 `maxRegexAttempts` draws all miss it, as with the contradictory `/^(?!a)a$/`.
 Give such a field a `fake()` or answer it from `resolve`.
 
+A `check`, `partialCheck` or `rawCheck` that links several fields of an object
+or items of an array is met, when it can be, by adjusting the fields it reads:
+a confirmation equal to its password, a start before its end, one field at
+least out of several, a total equal to the sum of its lines, unique ids. What
+`fake()` and `resolve` supply is left as it is: only the other fields are
+adjusted. A check may therefore be called more often than there are attempts.
+
 #### Limits
 
+- A check is a function, of which only the fields it reads can be observed. One
+  that asks for a value nothing suggests (a rate applied to an amount, a postal
+  code that depends on the country) is only met by chance: give one of the
+  fields a `fake()`, or the whole object if they depend on each other.
 - A recursive schema must recurse through `v.lazy`. Recursion through object
   getters is not bounded, and may overflow the stack.
 - A transform that modifies a class instance in place, rather than returning a

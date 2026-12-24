@@ -9,9 +9,11 @@
 import type { Faker } from "@faker-js/faker";
 import * as fast from "./fast-values.ts";
 import { intBetween, randomOf } from "./random.ts";
-import { joinedOf, wordsOf } from "./semantic-names.ts";
+import { type AnySchema, entryNames, factsOf, isOmittable } from "./schema.ts";
+import { joinedOf, keysOf, wordsOf } from "./semantic-names.ts";
 import { DAY, toKind } from "./semantic-ranges.ts";
 import { type Meaning, type SemanticTable, slugOf } from "./semantics.ts";
+import { MAY_OMIT } from "./state.ts";
 
 /**
  * The value of a field given those of its sources, or `undefined` when they
@@ -332,7 +334,7 @@ export interface Relations {
 }
 
 /** Relations between entries of these names, `null` when there are none. */
-export function relate(entries: readonly string[]): Relations | null {
+function relate(entries: readonly string[]): Relations | null {
   const names = new Map(entries.map((name) => [joinedOf(name), name]));
   const links = entries.map((name) => findLink(name, names));
   if (links.every((link) => link === null)) return null;
@@ -374,5 +376,34 @@ export function relate(entries: readonly string[]): Relations | null {
           : toKind(value, kind, wordsOf(name));
       };
     },
+  };
+}
+
+/** The entries of an object schema, by index. */
+export interface Shape {
+  readonly names: readonly string[];
+  /** The mode each is drawn in: see state.ts. */
+  readonly modes: readonly number[];
+  readonly keysUnder: ReturnType<typeof keysOf>;
+  readonly relations: Relations | null;
+}
+
+export function shapeOf(head: AnySchema): Shape {
+  return (factsOf(head).shape ??= readShape(head));
+}
+
+function readShape(head: AnySchema): Shape {
+  const names = entryNames(head);
+  return {
+    names,
+    // An object sees `constructor` in any object: leaving that key out hands
+    // Object.prototype's to its schema.
+    modes: names.map((name) =>
+      isOmittable(head.entries[name]) && !(name in Object.prototype)
+        ? MAY_OMIT
+        : 0,
+    ),
+    keysUnder: keysOf(names),
+    relations: relate(names),
   };
 }

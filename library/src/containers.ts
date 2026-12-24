@@ -1,5 +1,5 @@
 /** Schemas that hold others: objects, tuples, arrays, records, maps, sets. */
-import { relate } from "./coherence.ts";
+import { shapeOf } from "./coherence.ts";
 import { fillContents, readContents } from "./contents.ts";
 import { isIdentity } from "./identity.ts";
 import { collectionBounds } from "./leaves.ts";
@@ -16,22 +16,18 @@ import { heightOf } from "./recursion.ts";
 import {
   type AnySchema,
   domainOf,
-  entryNames,
   isAltering,
   isInert,
-  isOmittable,
   isScalar,
   layoutOf,
   type PipeItem,
 } from "./schema.ts";
-import { keysOf } from "./semantic-names.ts";
 import {
   ABSENT,
   assign,
   failure,
   isPassedOver,
   isTight,
-  MAY_OMIT,
   recover,
   type State,
   succeed,
@@ -73,20 +69,15 @@ interface Entry {
 }
 
 export const compileObject: Compile = (head, items, compiler) => {
-  const names = entryNames(head);
-  const keysUnder = keysOf(names);
-  const relations = relate(names);
-  const entries = names.map((name): Entry => {
-    const schema = head.entries[name];
-    return {
+  const { names, modes, keysUnder, relations } = shapeOf(head);
+  const entries = names.map(
+    (name, index): Entry => ({
       name,
-      // An object sees `constructor` in any object: leaving that key out
-      // hands Object.prototype's to its schema.
-      mode: isOmittable(schema) && !(name in Object.prototype) ? MAY_OMIT : 0,
-      schema,
+      mode: modes[index]!,
+      schema: head.entries[name],
       plan: undefined,
-    };
-  });
+    }),
+  );
   const drawRest =
     head.type === "object_with_rest" ? compileRest(head, compiler) : null;
   return {

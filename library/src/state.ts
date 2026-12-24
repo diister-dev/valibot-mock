@@ -3,6 +3,7 @@ import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import type { ResolvedOptions } from "./options.ts";
 import { randomOf } from "./random.ts";
+import type { Refused } from "./repair.ts";
 import type { Meaning } from "./semantics.ts";
 import type { Refusal } from "./validate.ts";
 
@@ -42,6 +43,8 @@ export interface Memory {
    * some is then parsed on its own.
    */
   distrust: boolean;
+  /** By plan, those whose latest draw was refused. */
+  readonly refused: Map<object, Refused>;
 }
 
 export interface State {
@@ -70,6 +73,8 @@ export interface State {
   link: { readonly key: string; readonly meaning: Meaning } | null;
   /** Names are ignored: the values they suggest were refused so far. */
   unnamed: boolean;
+  /** Paths of what hooks supplied within a value that is checked. */
+  supplied: Set<string> | null;
   /** The last value a node accepted by parsing it, and what came out. */
   parsedBy: object | null;
   parsedInput: unknown;
@@ -99,6 +104,7 @@ export function createState(
     foreign: false,
     link: null,
     unnamed: false,
+    supplied: null,
     parsedBy: null,
     parsedInput: undefined,
     parsedOutput: undefined,
@@ -108,7 +114,7 @@ export function createState(
 }
 
 export function createMemory(): Memory {
-  return { failed: new Map(), distrust: false };
+  return { failed: new Map(), distrust: false, refused: new Map() };
 }
 
 /** Errors that say something is wrong, not that a branch has no value. */
