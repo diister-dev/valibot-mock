@@ -368,8 +368,9 @@ Give the field that the message names a `fake()`, or answer it from `resolve`.
 
 ## 🚧 Limits
 
-- Only the fields that a check reads can be observed. One that asks for a value nothing
-  suggests, such as a rate applied to an amount, is met by chance alone.
+- Only the fields that a check reads can be observed. Sums, counts, percentages,
+  durations and references between them are tried; a check that asks for anything
+  else, such as a postal code that depends on the country, is met by chance alone.
 - A recursive schema must recurse through `v.lazy`. Through object getters it is not
   bounded, and may fail with a `MockGenerationError`.
 - A regex prone to catastrophic backtracking can be slow here, as in Valibot itself.
