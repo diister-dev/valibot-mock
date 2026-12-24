@@ -324,8 +324,6 @@ export interface Relations {
   readonly order: readonly number[];
   /** Whether that is the order they are declared in. */
   readonly isDeclared: boolean;
-  /** Names of the entries that follow from one. */
-  followersOf(name: string): readonly string[];
   /** The key of an entry, linked to the fields drawn before it. */
   link(index: number, key: Key, drawn: Readonly<Record<string, unknown>>): Key;
 }
@@ -351,8 +349,6 @@ function relate(entries: readonly string[]): Relations | null {
   return {
     order,
     isDeclared: order.every((index, at) => index === at),
-    followersOf: (name) =>
-      entries.filter((_, index) => links[index]?.sources.includes(name)),
     link(index, key, drawn) {
       const link = links[index]!;
       // The caller said what such a field holds.
@@ -372,7 +368,7 @@ function relate(entries: readonly string[]): Relations | null {
           ? undefined
           : toKind(value, kind, wordsOf(key.name));
       };
-      return { ...key, linked };
+      return { ...key, linked, sources: link.sources };
     },
   };
 }

@@ -80,16 +80,20 @@ export const compileObject: Compile = (head, items, compiler) => {
       plan: undefined,
     }),
   );
+  /** Where entries are not drawn in the order the schema declares them. */
+  const blank: Record<string, unknown> = {};
+  for (const name of names) assign(blank, name, undefined);
   const drawRest =
     head.type === "object_with_rest" ? compileRest(head, compiler) : null;
   return {
     proven: isProven(items, NO_SIZES),
     draw: (state, key) => {
-      let result: Record<string, unknown> = {};
       const { path } = state;
       const prefix = below(path);
       const keys = keysUnder(key, state.options.semantics);
       const linked = key === UNNAMED ? null : relations;
+      const isOrdered = linked === null || linked.isDeclared;
+      const result: Record<string, unknown> = isOrdered ? {} : { ...blank };
       for (let i = 0; i < entries.length; i++) {
         const index = linked === null ? i : linked.order[i]!;
         const entry = entries[index]!;
@@ -99,9 +103,7 @@ export const compileObject: Compile = (head, items, compiler) => {
         const under = linked === null ? own : linked.link(index, own, result);
         const value = run(plan, state, under, entry.mode);
         if (value !== ABSENT) assign(result, entry.name, value);
-      }
-      if (linked !== null && !linked.isDeclared) {
-        result = inOrder(result, entries);
+        else if (!isOrdered) delete result[entry.name];
       }
       if (drawRest !== null) drawRest(result, state, unlinked(key), prefix);
       state.path = path;
@@ -109,18 +111,6 @@ export const compileObject: Compile = (head, items, compiler) => {
     },
   };
 };
-
-/** The same fields, in the order the schema declares them. */
-function inOrder(
-  values: Readonly<Record<string, unknown>>,
-  entries: readonly Entry[],
-): Record<string, unknown> {
-  const ordered: Record<string, unknown> = {};
-  for (const { name } of entries) {
-    if (Object.hasOwn(values, name)) assign(ordered, name, values[name]);
-  }
-  return ordered;
-}
 
 function compileRest(head: AnySchema, compiler: Compiler) {
   const max = Math.min(FREE_REST, compiler.defaults.defaultArrayMaxLength);
@@ -455,7 +445,11 @@ export const compileRecord: Compile = (head, items, compiler) => {
   );
   return {
     proven,
-    draw: (state, key, mode) =>
-      Object.fromEntries(draw(state, key, mode) as Map<string, unknown>),
+    draw: (state, key, mode) => {
+      const members = draw(state, key, mode) as Map<string, unknown>;
+      const record: Record<string, unknown> = {};
+      for (const [name, content] of members) record[name] = content;
+      return record;
+    },
   };
 };

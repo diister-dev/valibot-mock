@@ -3,20 +3,9 @@
  * function, but it can be watched: the fields it reads are the ones that
  * decide of its answer.
  */
-import { shapeOf } from "./coherence.ts";
-import {
-  type AnySchema,
-  CHOICES,
-  isSchema,
-  layoutOf,
-  lazyTarget,
-  NARROWING,
-  type PipeItem,
-  WIDENING,
-} from "./schema.ts";
-import { type Key, UNNAMED, unlinked } from "./semantics.ts";
+import type { Drawn } from "./plan.ts";
+import { type AnySchema, layoutOf, type PipeItem } from "./schema.ts";
 import { isPlainObject, type State } from "./state.ts";
-import { accepts } from "./validate.ts";
 
 /** The part of valibot's issues that is read here. */
 export interface Issue {
@@ -114,17 +103,13 @@ export function isHolder(value: unknown): value is object {
 export interface Field {
   holder: Record<string, unknown>;
   name: string;
-  schema: AnySchema;
   path: string;
   /** The path of the holder. */
   within: string;
   /** The path without the indexes: the same for every item of an array. */
   pattern: string;
-  /** What it is drawn with: see plan.ts. */
-  key: Key;
-  mode: number;
-  /** The fields of the holder that follow from it. */
-  followers: () => Field[];
+  /** Not set below what a hook supplied. */
+  drawn: Drawn | undefined;
 }
 
 export interface List {
@@ -139,56 +124,107 @@ export interface Links {
   /** Those that may change. */
   free: Field[];
   /**
-   * All of them, by preference. The one that follows from the others is the
-   * one the issue names, or else the last or the first the check reads.
+   * The same, by preference. The one that follows from the others is the one
+   * the issue names, or else the last or the first the check reads.
    */
   targets: Field[];
+  /** The arrays gone through. */
   lists: List[];
   isFixed: (path: string) => boolean;
+  /** What may change and follows from a field: see coherence.ts. */
+  followersOf: (field: Field) => Field[];
 }
 
 export function createLinks(
-  schema: AnySchema,
-  state: State,
-  key: Key,
+  { path, trace, supplied }: State,
   value: object,
   issue: Issue,
   reads: readonly Keys[],
 ): Links {
-  const { path } = state;
-  const found = new Map<string, Field>();
   const lists = new Map<unknown[], string>();
-  const root = { path, pattern: "", key };
-  const look = (keys: Keys) => {
-    const fields = fieldsAt(schema, value, keys, root, lists, state);
-    for (const field of fields) found.set(field.path, field);
-    return fields.map((field) => field.path);
+  const fieldOf = (parent: Holder, name: string): Field => {
+    const { holder, path: within } = parent;
+    const path = below(within) + name;
+    const step = Array.isArray(holder) ? EVERY : name;
+    const pattern = `${parent.pattern}.${step}`;
+    return { holder, name, path, within, pattern, drawn: trace!.get(path) };
   };
-  for (const keys of reads) look(keys);
-  const names = new Set(look(keysOf(issue)));
+  /** The deepest fields on the way of the keys. */
+  const follow = (parent: Holder, [name, ...rest]: Keys): Field[] => {
+    if (name === undefined) return [];
+    const { holder } = parent;
+    if (Array.isArray(holder)) lists.set(holder, parent.path);
+    const names = name === EVERY ? namesIn(parent, trace!) : [name];
+    return names.flatMap((one) => {
+      const field = fieldOf(parent, one);
+      // The others are methods, and the length of an array.
+      const isKey = Array.isArray(holder)
+        ? Number(one) < holder.length
+        : field.drawn !== undefined || Object.hasOwn(holder, one);
+      if (!isKey) return [];
+      const next = holder[one];
+      const deeper = isHolder(next)
+        ? follow({ ...field, holder: next as Field["holder"] }, rest)
+        : [];
+      return deeper.length > 0 ? deeper : [field];
+    });
+  };
+  const root = { holder: value as Field["holder"], path, pattern: "" };
+  const named = new Set(follow(root, keysOf(issue)).map(({ path }) => path));
+  let found = reads.flatMap((keys) => follow(root, keys));
   // Keys that the input does not have: a transformation renamed them.
-  if (found.size === 0) look([EVERY]);
-  const holders = new Set([...found.keys()].flatMap(above));
-  const fields = [...found.values()].filter(({ path }) => !holders.has(path));
-  const supplied = state.supplied ?? NONE;
-  const holding = new Set([...supplied].flatMap(above));
+  if (found.length === 0) found = follow(root, [EVERY]);
+  const places = new Map(found.map((field) => [field.path, field]));
+  const holders = new Set([...places.keys()].flatMap(above));
+  const fields = [...places.values()].filter(({ path }) => !holders.has(path));
+  const fixed = new Set(
+    [...(supplied ?? [])].flatMap((one) => [one, ...above(one)]),
+  );
   const isFixed = (one: string) =>
-    supplied.has(one) ||
-    holding.has(one) ||
-    above(one).some((holder) => supplied.has(holder));
-  const free = fields.filter((field) => !isFixed(field.path));
-  const named = free.filter((field) => names.has(field.path));
-  const others = free.filter((field) => !names.has(field.path));
+    fixed.has(one) || above(one).some((holder) => supplied?.has(holder));
+  const free = fields.filter(({ path, drawn }) => drawn && !isFixed(path));
+  const isNamed = ({ path }: Field) => named.has(path);
+  const others = free.filter((field) => !isNamed(field));
   return {
     fields,
     free,
-    targets: [...named, ...others.slice(-1), ...others.slice(0, -1)],
+    targets: [
+      ...free.filter(isNamed),
+      ...others.slice(-1),
+      ...others.slice(0, -1),
+    ],
     lists: [...lists].map(([items, path]) => ({ items, path })),
     isFixed,
+    followersOf: (field) => {
+      const parent = { holder: field.holder, path: field.within, pattern: "" };
+      return namesIn(parent, trace!)
+        .map((name) => fieldOf(parent, name))
+        .filter(
+          ({ path, drawn }) =>
+            drawn?.key.sources.includes(field.name) && !isFixed(path),
+        );
+    },
   };
 }
 
-const NONE: ReadonlySet<string> = new Set();
+type Holder = Pick<Field, "holder" | "path" | "pattern">;
+
+const below = (path: string) => (path === "" ? "" : `${path}.`);
+
+/** The keys of a holder, those left out included. */
+function namesIn(
+  { holder, path }: Holder,
+  trace: ReadonlyMap<string, Drawn>,
+): string[] {
+  const names = Object.keys(holder);
+  if (Array.isArray(holder)) return names;
+  const start = below(path);
+  for (const one of trace.keys()) {
+    const name = one.slice(start.length);
+    if (one.startsWith(start) && /^[^.]+$/.test(name)) names.push(name);
+  }
+  return [...new Set(names)];
+}
 
 /** The paths of what holds the node at `path`, the root as an empty one. */
 function above(path: string): string[] {
@@ -197,89 +233,4 @@ function above(path: string): string[] {
     paths.push(path.slice(0, i));
   }
   return paths;
-}
-
-/** The deepest fields on the way of `keys`. Notes the arrays gone through. */
-function fieldsAt(
-  schema: AnySchema,
-  value: object,
-  [name, ...rest]: Keys,
-  parent: Pick<Field, "path" | "pattern" | "key">,
-  lists: Map<unknown[], string>,
-  state: State,
-): Field[] {
-  if (name === undefined) return [];
-  if (Array.isArray(value)) lists.set(value, parent.path);
-  const holder = value as Field["holder"];
-  return headsOf(schema, value).flatMap((head) => {
-    const { names, modes, keysUnder, relations } = shapeOf(head);
-    const keys = keysUnder(parent.key, state.options.semantics);
-    const linked = parent.key === UNNAMED ? null : relations;
-    const wanted =
-      name !== EVERY ? [name] : [...new Set([...names, ...Object.keys(value)])];
-    const fieldOf = (one: string, child: AnySchema): Field => {
-      const index = names.indexOf(one);
-      const own = keys[index];
-      return {
-        holder,
-        name: one,
-        schema: child,
-        path: parent.path === "" ? one : `${parent.path}.${one}`,
-        within: parent.path,
-        pattern: `${parent.pattern}.${Array.isArray(value) ? EVERY : one}`,
-        // What it follows from is read when it is drawn: it may change.
-        key:
-          own === undefined
-            ? unlinked(parent.key)
-            : (linked?.link(index, own, holder) ?? own),
-        mode: modes[index] ?? 0,
-        followers: () =>
-          (linked?.followersOf(one) ?? []).map((name) =>
-            fieldOf(name, head.entries[name]),
-          ),
-      };
-    };
-    return wanted.flatMap((one) => {
-      const child = childOf(head, one, value);
-      if (child === undefined) return [];
-      const field = fieldOf(one, child);
-      const next = holder[one];
-      const deeper = isHolder(next)
-        ? fieldsAt(child, next, rest, field, lists, state)
-        : [];
-      return deeper.length > 0 ? deeper : [field];
-    });
-  });
-}
-
-/** The schemas of structures that `value` was drawn from. */
-function headsOf(schema: AnySchema, value: object): AnySchema[] {
-  const { head } = layoutOf(schema);
-  const { type } = head;
-  if (WIDENING.has(type) || NARROWING.has(type)) {
-    return headsOf(head.wrapped, value);
-  }
-  if (type === "lazy") {
-    const target = lazyTarget(head);
-    return target === undefined ? [] : headsOf(target, value);
-  }
-  if (type === "intersect") {
-    return head.options.flatMap((one: AnySchema) => headsOf(one, value));
-  }
-  if (CHOICES.has(type)) {
-    const option = head.options.find((one: AnySchema) => accepts(one, value));
-    return option === undefined ? [] : headsOf(option, value);
-  }
-  return [head];
-}
-
-function childOf(head: AnySchema, name: string, value: object): AnySchema {
-  if (Array.isArray(value)) {
-    if (!INDEX.test(name) || Number(name) >= value.length) return undefined;
-    return head.item ?? head.items?.[name] ?? head.rest;
-  }
-  const entry = head.entries?.[name];
-  if (isSchema(entry)) return entry;
-  // A method, not a key: `Object.prototype` is no entry.
-  return name in Object.prototype ? undefined : (head.value ?? head.rest);
 }

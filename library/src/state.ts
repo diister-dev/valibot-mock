@@ -2,6 +2,7 @@
 import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import type { ResolvedOptions } from "./options.ts";
+import type { Drawn } from "./plan.ts";
 import { randomOf } from "./random.ts";
 import type { Refusal } from "./validate.ts";
 
@@ -67,6 +68,8 @@ export interface State {
   failures: number;
   /** A hook supplied an object: it may hold what a parse strips. */
   foreign: boolean;
+  /** By path, the nodes of a value that is to be repaired if refused. */
+  trace: Map<string, Drawn> | null;
   /** Paths of what hooks supplied within a value that is checked. */
   supplied: Set<string> | null;
   /** The last value a node accepted by parsing it, and what came out. */
@@ -96,6 +99,7 @@ export function createState(
     refusals: 0,
     failures: 0,
     foreign: false,
+    trace: null,
     supplied: null,
     parsedBy: null,
     parsedInput: undefined,

@@ -283,6 +283,8 @@ export interface Key {
   readonly isCustom: boolean;
   /** What follows from the fields next to it, preferred to the meaning. */
   readonly linked: Meaning | null;
+  /** The names of those fields. */
+  readonly sources: readonly string[];
 }
 
 const createKey = (name: string): Key => ({
@@ -290,6 +292,7 @@ const createKey = (name: string): Key => ({
   meaning: null,
   isCustom: false,
   linked: null,
+  sources: [],
 });
 
 /** That of what no entry holds. */
@@ -305,7 +308,7 @@ export const UNNAMED = createKey("");
  * the items of an array would all be the same.
  */
 export function unlinked(key: Key): Key {
-  return key.linked === null ? key : { ...key, linked: null };
+  return key.linked === null ? key : { ...key, linked: null, sources: [] };
 }
 
 export type SemanticTable = (naming: Naming) => Key;

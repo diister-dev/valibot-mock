@@ -21,7 +21,7 @@ import {
 import { attempt, FAILED, isValid, MAX_REFUSALS, type Plan } from "./plan.ts";
 import { canBeMissing, emptyValuesOf } from "./recursion.ts";
 import { WIDENING } from "./schema.ts";
-import { type Key, UNNAMED } from "./semantics.ts";
+import { UNNAMED } from "./semantics.ts";
 import { ABSENT, assign, NO_EMPTY, type State } from "./state.ts";
 import { copyDates } from "./validate.ts";
 
@@ -35,32 +35,30 @@ const REDRAWS = 6;
 /** Refusals in a row, over all the values of a generator, that make both 1. */
 const MAX_PATIENT = 40;
 /** Refused draws of one value that are edited. */
-const MAX_REPAIRS = 2;
+export const MAX_REPAIRS = 2;
 /** Edits tried on each of them. */
 const MAX_EDITS = 50;
 
+/** How many draws of a value are refused before one is edited. */
+export function patienceOf(plan: Plan, { memory, options }: State): number {
+  const isPatient = (memory.refused.get(plan) ?? 0) < MAX_PATIENT;
+  return isPatient ? Math.min(PATIENCE, options.maxAttempts) - 1 : 0;
+}
+
 /**
- * Edits `value`, the refused draw number `drawn` of a plan, until its schema
- * accepts it. What a hook supplied is left as it is. When it returns false,
- * the value is not to be used.
+ * Edits `value`, a refused draw of a plan, until its schema accepts it. What a
+ * hook supplied is left as it is. When it returns false, the value is not to
+ * be used.
  */
 export function repair(
   plan: Plan,
   state: State,
-  key: Key,
   value: unknown,
-  drawn: number,
+  patience: number,
 ): boolean {
   if (!isHolder(value)) return false;
-  const { refused } = state.memory;
-  const refusals = (refused.get(plan) ?? 0) + 1;
-  refused.set(plan, refusals);
-  const isPatient = refusals <= MAX_PATIENT;
-  const first = Math.min(isPatient ? PATIENCE : 1, state.options.maxAttempts);
-  if (drawn < first || drawn >= first + MAX_REPAIRS) return false;
   const { path, refusal } = state;
-  const redraws = isPatient ? REDRAWS : 1;
-  const isRepaired = edit(plan, state, key, value, redraws);
+  const isRepaired = edit(plan, state, value, patience === 0 ? 1 : REDRAWS);
   state.path = path;
   // The error to report is that of the draw, not that of an edit.
   if (!isRepaired) state.refusal = refusal;
@@ -70,7 +68,6 @@ export function repair(
 function edit(
   plan: Plan,
   state: State,
-  key: Key,
   value: object,
   redraws: number,
 ): boolean {
@@ -93,16 +90,9 @@ function edit(
   for (let isCloser = true; isCloser && current.reads.length > 0; ) {
     isCloser = false;
     state.path = path;
-    const links = createLinks(
-      plan.schema,
-      state,
-      key,
-      value,
-      current.issue!,
-      current.reads,
-    );
+    const links = createLinks(state, value, current.issue!, current.reads);
     const changes: Change[] = [];
-    const tools = createTools(plan, state, changes);
+    const tools = createTools(state, changes);
     for (const _ of edits(links, tools, redraws)) {
       if (--left < 0 || ++state.refusals > MAX_REFUSALS) return false;
       if (isValid(plan, state, value)) {
@@ -197,11 +187,7 @@ function undo(changes: Change[], count: number): void {
   while (changes.length > count) changes.pop()!.undo();
 }
 
-function createTools(
-  { compiler }: Plan,
-  state: State,
-  changes: Change[],
-): Tools {
+function createTools(state: State, changes: Change[]): Tools {
   const { random } = state;
   const put = ({ holder, name }: Field, value: unknown) => {
     if (value === ABSENT) delete holder[name];
@@ -227,10 +213,15 @@ function createTools(
       return changes.length > length;
     },
     redraw: (field, { filled = false, named = true } = {}) => {
-      state.path = field.path;
-      const plan = compiler.plan(field.schema, state);
-      const mode = filled ? NO_EMPTY : field.mode;
-      const value = attempt(plan, state, named ? field.key : UNNAMED, mode);
+      const { path, drawn } = field;
+      const { plan, key, mode } = drawn!;
+      state.path = path;
+      const value = attempt(
+        plan,
+        state,
+        named ? key : UNNAMED,
+        filled ? NO_EMPTY : mode,
+      );
       if (value === FAILED) return false;
       set(field, value);
       return true;
@@ -248,7 +239,7 @@ function createTools(
  * total of an amount, the email address of a name. False: there is nothing.
  */
 function follow(
-  { fields, isFixed }: Links,
+  { fields, followersOf }: Links,
   { redraw }: Tools,
   changes: Change[],
 ): boolean {
@@ -256,10 +247,9 @@ function follow(
   const known = new Set(fields.map(({ path }) => path));
   // Goes through the changes that it makes too.
   for (const { field } of changes) {
-    for (const follower of field?.followers() ?? []) {
-      const { path } = follower;
-      if (known.has(path) || isFixed(path)) continue;
-      known.add(path);
+    for (const follower of field === undefined ? [] : followersOf(field)) {
+      if (known.has(follower.path)) continue;
+      known.add(follower.path);
       const content = contentOf(follower);
       if (kindOf(content) !== EMPTY && !isHolder(content)) redraw(follower);
     }
@@ -331,7 +321,9 @@ function asDeclared(row: Field[]): Field[] {
 }
 
 /** What a field is given to be empty, `undefined` when it cannot be. */
-function emptyOf({ schema, mode }: Field): unknown {
+function emptyOf({ drawn }: Field): unknown {
+  const { plan, mode } = drawn!;
+  const { schema } = plan;
   if (mode !== 0 && canBeMissing(schema)) return ABSENT;
   return WIDENING.has(schema.type) ? emptyValuesOf(schema)[0] : undefined;
 }

@@ -10,7 +10,7 @@
 import { messageOf, MockGenerationError, shown } from "./errors.ts";
 import { getFakeGenerator, getFakeHint } from "./fake.ts";
 import type { LeafDefaults } from "./leaves.ts";
-import { repair } from "./repair.ts";
+import { MAX_REPAIRS, patienceOf, repair } from "./repair.ts";
 import {
   type AnySchema,
   isAltering,
@@ -142,19 +142,32 @@ export function assertUsable(schema: AnySchema, state: State): void {
   }
 }
 
+/** How the value of a node was drawn, for it to be drawn again. */
+export interface Drawn {
+  readonly plan: Plan;
+  readonly key: Key;
+  readonly mode: number;
+}
+
 /** The value of one node: the hooks' when they supply one, or a drawn one. */
 export function run(plan: Plan, state: State, key: Key, mode: number): unknown {
+  let value: unknown = SKIP;
   if (
     state.options.resolve !== null ||
     plan.fake !== null ||
     plan.hint !== null
   ) {
-    const supplied = askHooks(plan, state);
-    if (supplied !== SKIP) return supplied;
+    value = askHooks(plan, state);
   }
-  return plan.proven && !(plan.transforms && state.memory.distrust)
-    ? plan.draw(state, key, mode)
-    : drawChecked(plan, state, key, mode);
+  if (value === SKIP) {
+    value =
+      plan.proven && !(plan.transforms && state.memory.distrust)
+        ? plan.draw(state, key, mode)
+        : drawChecked(plan, state, key, mode);
+  }
+  // What a wrapper holds is at the same path, and comes before it.
+  state.trace?.set(state.path, { plan, key, mode });
+  return value;
 }
 
 /**
@@ -176,12 +189,17 @@ function drawChecked(
   mode: number,
 ): unknown {
   const { maxAttempts } = state.options;
+  const { refused } = state.memory;
   const again = unlinked(key);
+  const patience = patienceOf(plan, state);
+  const { trace } = state;
   if (state.nesting++ === 0) state.refusals = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt === MAX_TRUSTED && !isScalar(layoutOf(plan.schema).head)) {
       state.memory.distrust = true;
     }
+    const isRepaired = attempt >= patience && attempt < patience + MAX_REPAIRS;
+    if (isRepaired) state.trace ??= new Map();
     // What the draw throws is not retried: the node below did already.
     const under = attempt === 0 ? key : again;
     const value = plan.draw(
@@ -190,13 +208,16 @@ function drawChecked(
       mode,
     );
     // An entry left out is not parsed by its object either.
-    if (value === ABSENT || isValid(plan, state, value)) {
-      if (state.memory.refused.size > 0) state.memory.refused.delete(plan);
-      state.nesting--;
-      return value;
+    let isAccepted = value === ABSENT || isValid(plan, state, value);
+    if (isAccepted) {
+      if (refused.size > 0) refused.delete(plan);
+    } else {
+      refused.set(plan, (refused.get(plan) ?? 0) + 1);
+      if (++state.refusals > MAX_REFUSALS) break;
+      isAccepted = isRepaired && repair(plan, state, value, patience);
     }
-    if (++state.refusals > MAX_REFUSALS) break;
-    if (repair(plan, state, key, value, attempt + 1)) {
+    state.trace = trace;
+    if (isAccepted) {
       state.nesting--;
       return value;
     }
