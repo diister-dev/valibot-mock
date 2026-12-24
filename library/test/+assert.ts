@@ -9,15 +9,13 @@
  * Four functions need real code of their own:
  *
  * - `assertThrows` / `assertRejects` RETURN the error. Node's `throws` and
- *   `rejects` return nothing, and 23 call sites capture the error to make
- *   several separate assertions about it, which a `{ message: /…/ }` matcher
- *   cannot express.
+ *   `rejects` return nothing, and a `{ message: /…/ }` matcher cannot express
+ *   several separate assertions about one error.
  * - `assertExists` narrows the type (`asserts actual is NonNullable<T>`), which
  *   no `node:assert` function does.
  * - `assertStringIncludes` has no `node:assert` counterpart at all.
  *
- * The module earns its place on those four; the rest are aliases kept so the
- * existing call sites read the same.
+ * The rest are aliases, so that a test has a single vocabulary.
  *
  * @module
  */
@@ -37,10 +35,9 @@ export function assert(expr: unknown, msg?: string): asserts expr {
 /**
  * Asserts deep structural equality between `actual` and `expected`.
  *
- * Note the absence of node's `asserts actual is T` predicate: node narrows the
- * checked variable, `@std/assert` did not, and adopting the narrowing silently
- * changed inference at call sites — collapsing one to `never` and making two
- * others circular.
+ * It has no `asserts actual is T` predicate, unlike node's: narrowing the
+ * checked variable changes inference after the call, down to `never` when the
+ * same variable is compared again with another value.
  */
 export function assertEquals<T>(actual: T, expected: T, msg?: string): void {
   deepStrictEqual(actual, expected, msg);

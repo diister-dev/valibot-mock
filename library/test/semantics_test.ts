@@ -65,8 +65,8 @@ test("semantics — key normalization: first_name / First-Name / firstName all m
   assert(/^[A-Za-zÀ-ÿ' -]+$/.test(doc.lastName));
 });
 
-test("semantics — length constraints stay sovereign (truncate long, skip too-short)", () => {
-  // maxLength 5: the realistic value is truncated, never invalid.
+test("semantics — length constraints stay sovereign (redraw, else random fallback)", () => {
+  // maxLength 5: a longer name is drawn again, never truncated.
   const short = createMockGenerator(
     v.object({ firstname: v.pipe(v.string(), v.maxLength(5)) }),
     { faker: { locale: [locales.en], seed: 7 } },

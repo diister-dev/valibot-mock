@@ -11,8 +11,8 @@ import { createMockGenerator } from "../src/generator.ts";
 // Complex email regex from real production code. Kept verbatim on purpose:
 // redundant escapes are exactly what real-world regexes carry, and handling
 // them is what this fixture exercises in the parser.
-// biome-ignore lint/complexity/noUselessEscapeInRegex: see above
 const EMAIL_REGEX =
+  // biome-ignore lint/complexity/noUselessEscapeInRegex: see above
   /^[a-zA-Z0-9\+\-_]+(\.[a-zA-Z0-9\+\-_]+)*@[a-z0-9]+(-[a-z0-9]+)*(\.[a-z0-9]+(-[a-z0-9]+)*)*$/;
 
 const EmailSchema = v.pipe(

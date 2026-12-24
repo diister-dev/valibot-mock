@@ -215,8 +215,8 @@ interface MockGeneratorOptions {
   };
   maxAttempts?: number;             // Max attempts per value (default: 100)
   maxRegexAttempts?: number;        // Max draws for a regex-backed string (default: 50)
-  defaultArrayMaxLength?: number;   // Max array size (default: 10)
-  defaultStringMaxLength?: number;  // Max string size (default: 20)
+  defaultArrayMaxLength?: number;   // Max array size (default: 10; 5 for sets, maps and records)
+  defaultStringMaxLength?: number;  // Max random string size (default: 20)
 
   // Realistic values for recognised field names — see "Semantic field names".
   // `false` disables the tier; a record extends or overrides the built-in table.
@@ -227,9 +227,12 @@ interface MockGeneratorOptions {
 }
 ```
 
-The bounds written in the schema always win over the two `default…MaxLength`
-options. A numeric option that is negative, `NaN` or infinite throws a
-`RangeError`.
+A larger minimum written in the schema wins over the two `default…MaxLength`
+options; a larger maximum does not make values longer. When
+`defaultArrayMaxLength` is given, it applies to sets, maps and records too.
+
+A numeric option that is `NaN` or infinite, a negative size or an invalid
+`refDate` throws a `RangeError`. Fewer than 1 attempt means 1.
 
 #### Returns
 
@@ -246,8 +249,10 @@ values and non-recursive options.
 
 #### Transforms
 
-`fake()` and `resolve` return what the schema takes as **input**. Transforms run
-once, on the whole value:
+`fake()` and `resolve` return what the schema takes as **input**, and its
+transforms are then applied. A transform never receives a value it already
+transformed, but it may be called more than once for one generated value: keep it
+free of side effects.
 
 ```ts
 import * as v from "valibot";
@@ -277,12 +282,22 @@ never returns a valid value, an invalid value from `resolve`, and a schema type
 the generator does not know. None of them falls back to random data.
 
 A regex-backed string is drawn from the pattern with its quantifiers bounded
-so that the result fits `maxLength` (nested repetitions such as
-`/^\/(?:[^/]+\/)*$/` included). Each draw is checked against the pattern; when
-`maxRegexAttempts` draws all miss (a lookaround or another construct the
-generator cannot honour), or when the pattern cannot fit `maxLength` at all,
-generation fails at once instead of retrying the whole value. Give such a
-field a `fake()` or answer it from `resolve`.
+so that the result fits `maxLength`. Most lookarounds and backreferences are
+honoured. Generation fails at once, instead of retrying the whole value, when the
+pattern cannot fit `maxLength`, uses an exotic construct such as `\q{…}`, or when
+`maxRegexAttempts` draws all miss it, as with the contradictory `/^(?!a)a$/`.
+Give such a field a `fake()` or answer it from `resolve`.
+
+#### Limits
+
+- A recursive schema must recurse through `v.lazy`. Recursion through object
+  getters is not bounded, and may overflow the stack.
+- A transform that modifies a class instance in place, rather than returning a
+  new one, may be applied to it twice (a `Date` is safe).
+- `function` and `promise` yield stubs: a function that returns `undefined`, a
+  promise that resolves to `undefined`.
+- Async schemas (`objectAsync`, `pipeAsync`, …) are not supported and throw a
+  `MockGenerationError`.
 
 ### The `resolve` hook
 
@@ -314,6 +329,10 @@ const generator = createMockGenerator(OrderSchema, {
 | Record value | `prices.<key>` |
 | Map or set item | `tags.0` |
 | Record or map key | the path of the record or map |
+
+For an `intersect`, the hook is offered the intersect itself, then the single
+schema its options combine into, then the fields of that one. It never sees the
+options separately.
 
 ### Semantic field names
 
@@ -388,6 +407,19 @@ locales.th; // Thai
 ```
 
 Any other locale can be imported from `@faker-js/faker`.
+
+## ⬆️ Upgrading from 0.1.x
+
+- A given seed yields different values than before.
+- An absent optional field has no key, instead of a key set to `undefined`.
+- `fake()` and `resolve` return an **input** of the schema: return what comes
+  before the transforms, not after.
+- A `fake()` that throws or is never valid, and an unsupported schema type, throw
+  instead of being replaced by random data.
+- Overrides given to a schema that does not produce a plain object throw, instead
+  of being ignored.
+- Every generation failure is a `MockGenerationError`.
+- The `VOID` type is no longer exported.
 
 ## 🔧 Development
 

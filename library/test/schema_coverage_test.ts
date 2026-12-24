@@ -1,12 +1,10 @@
 /**
  * One case per schema type the generator claims to handle.
  *
- * The suite covered ten of the twenty-seven handlers, which left the common
- * ones — `optional`, `nullable`, `literal` — resting on nothing at all. Every
- * case here asserts the same contract: whatever the generator produces must
- * satisfy the schema it was produced from. That is the whole promise of the
- * package, and it is the assertion most likely to catch a handler that quietly
- * returns the wrong shape.
+ * Every case here asserts the same contract: whatever the generator produces
+ * must satisfy the schema it was produced from. That is the whole promise of
+ * the package, and it is the assertion most likely to catch a handler that
+ * quietly returns the wrong shape.
  *
  * @module
  */
@@ -16,13 +14,6 @@ import * as v from "valibot";
 import { assert, assertEquals, assertThrows } from "./+assert.ts";
 import { createMockGenerator, fake } from "../mod.ts";
 
-/**
- * Generates from `schema` repeatedly and asserts every result satisfies it.
- *
- * Repeats because most handlers are random: a single draw can pass by luck,
- * and branches like `nullable` or `union` only show their other side across
- * several runs.
- */
 /** Renders a value for a failure message, tolerating BigInt and class instances. */
 function describe(value: unknown): string {
   try {
@@ -32,6 +23,13 @@ function describe(value: unknown): string {
   }
 }
 
+/**
+ * Generates from `schema` repeatedly and asserts every result satisfies it.
+ *
+ * Repeats because most handlers are random: a single draw can pass by luck,
+ * and branches like `nullable` or `union` only show their other side across
+ * several runs.
+ */
 function generatesValid(
   label: string,
   schema: v.GenericSchema,
@@ -81,26 +79,37 @@ test("enum", () => {
   );
 });
 
-test("optional, nullable and nullish", () => {
-  const optional = generatesValid("optional", v.optional(v.string()));
-  const nullable = generatesValid("nullable", v.nullable(v.string()));
-  const nullish = generatesValid("nullish", v.nullish(v.string()));
+test("optional, nullable and nullish draw their empty case and their value", () => {
+  // Enough runs for the rarest branch to be missed about never.
+  const runs = 200;
+  const kinds = (label: string, schema: v.GenericSchema) =>
+    new Set(
+      generatesValid(label, schema, runs).map((x) =>
+        x === null ? "null" : typeof x,
+      ),
+    );
 
-  // Each wrapper must be able to produce its empty case, or the branch is
-  // never exercised by anything downstream either.
-  assert(
-    optional.some((x) => x === undefined) ||
-      optional.every((x) => typeof x === "string"),
-    "optional produced neither strings nor undefined",
+  assertEquals(
+    kinds("optional", v.optional(v.string())),
+    new Set(["string", "undefined"]),
   );
-  assert(
-    nullable.every((x) => x === null || typeof x === "string"),
-    "nullable produced something that is neither null nor a string",
+  assertEquals(
+    kinds("nullable", v.nullable(v.string())),
+    new Set(["string", "null"]),
   );
-  assert(
-    nullish.every((x) => x == null || typeof x === "string"),
-    "nullish produced something unexpected",
+  assertEquals(
+    kinds("nullish", v.nullish(v.string())),
+    new Set(["string", "null", "undefined"]),
   );
+});
+
+test("an absent optional entry has no key", () => {
+  const schema = v.object({ a: v.optional(v.string()) });
+  const entries = generatesValid("optional entry", schema, 200).map((x) => {
+    const object = x as Record<string, unknown>;
+    return "a" in object ? typeof object["a"] : "absent";
+  });
+  assertEquals(new Set(entries), new Set(["string", "absent"]));
 });
 
 test("map and set", () => {
@@ -173,9 +182,8 @@ test("lazy resolves a recursive schema", () => {
 });
 
 test("nonNullable, nonNullish and nonOptional narrow their inner schema", () => {
-  // A number inner schema is the point: these used to fall through to the
-  // unhandled-type fallback, which returns a random WORD — so a string inner
-  // schema passed by coincidence and hid the bug.
+  // A number inner schema is the point: a stray random word would satisfy a
+  // string one by coincidence.
   const cases: [string, v.GenericSchema][] = [
     ["nonNullable", v.nonNullable(v.nullable(v.number()))],
     ["nonNullish", v.nonNullish(v.nullish(v.number()))],
