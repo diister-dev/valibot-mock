@@ -25,7 +25,7 @@ import {
   UnsupportedPattern,
 } from "./pattern-graph.ts";
 import { Walker } from "./pattern-walk.ts";
-import { pickOne, type Random } from "./random.ts";
+import { fixedRandom, pickOne, type Random } from "./random.ts";
 
 export interface StringConstraints {
   /** Every one must match. */
@@ -66,7 +66,7 @@ const SURE = 4;
  * the regexes themselves turn down. The latter are few because a single one
  * can take a backtracking regex long.
  */
-const PLANNING_WORK = 100_000;
+const PLANNING_WORK = 50_000;
 const REJECTIONS = 40;
 /** Walks within one draw, for what is only checked on the result. */
 const TRIES = 10;
@@ -294,7 +294,7 @@ class Planner {
     { alternatives, flags, groups }: Parsed,
     fills: boolean,
   ): PatternNode {
-    const random = rehearsalRandom();
+    const random = fixedRandom();
     const variants = new Map<string, PatternNode>();
     for (let i = 0; i < BINDINGS; i++) {
       const bindings = new Map<AST.CapturingGroup, string>();
@@ -375,7 +375,7 @@ class Planner {
 
   /** The lengths for which a few draws ahead, always the same ones, succeed. */
   private rehearse(layout: Layout, lengths: readonly number[]): number[] {
-    const random = rehearsalRandom();
+    const random = fixedRandom();
     const kept: number[] = [];
     for (const [i, length] of lengths.entries()) {
       if (kept.length === SURE && i === SURE) return [...lengths];
@@ -397,6 +397,7 @@ class Planner {
     let rejected: string | null = null;
     for (let i = 0; i < TRIES; i++) {
       const text = walker.draw(length, random);
+      if (text === null && walker.isThorough) return null;
       if (text === null || text === rejected) continue;
       if (exact || this.checks.every((check) => check.test(text))) {
         return text;
@@ -427,15 +428,4 @@ function isConstant(start: PatternNode): boolean {
     node = node.next;
   }
   return true;
-}
-
-/** A fixed sequence, so that a plan does not depend on when it is made. */
-function rehearsalRandom(): Random {
-  let state = 0x9e3779b9;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
-  };
 }

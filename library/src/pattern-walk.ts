@@ -26,6 +26,8 @@ const MAX_STATES = 5000;
 export class Walker {
   /** Steps taken by all walks so far, for callers on a budget. */
   spent = 0;
+  /** Whether the last walk tried everything: another would fail as well. */
+  isThorough = true;
   private readonly start: PatternNode;
   /** Where nothing but the graph itself has a say. */
   private free = new State();
@@ -43,9 +45,11 @@ export class Walker {
     if (this.free.known > MAX_STATES) this.free = new State();
     this.random = random;
     this.work = WORK;
+    this.isThorough = true;
     this.dead.clear();
     const text = this.walk(this.start, size, this.free, "");
     this.spent += WORK - this.work;
+    if (this.work < 0) this.isThorough = false;
     return text;
   }
 
@@ -88,7 +92,10 @@ export class Walker {
           if (left > 0) return null;
           break;
         case BEHIND:
-          if (!node.behind!.test(text)) return null;
+          if (!node.behind!.test(text)) {
+            this.isThorough = false;
+            return null;
+          }
           break;
         default: {
           // An AHEAD, as is a BOUNDARY once the character before is known.
@@ -101,7 +108,11 @@ export class Walker {
           // Its length was seen to when choosing the way here.
           if (isWanted && isIdle(body)) break;
           const joined = state.join(body, isWanted, text === "");
-          if (!joined?.can(left)) return null;
+          if (!joined?.can(left)) {
+            // Another character before a boundary may do.
+            if (node.kind === BOUNDARY) this.isThorough = false;
+            return null;
+          }
           state = joined;
         }
       }
