@@ -20,7 +20,7 @@ import {
   type TimeSense,
   toKind,
 } from "./semantic-ranges.ts";
-import { characters, intBetween, pickOne, randomOf, uuid } from "./random.ts";
+import { characters, pickOne, randomOf, uuid } from "./random.ts";
 
 /** What a semantic generator may return. */
 export type SemanticValue = string | number | bigint | boolean | Date;
@@ -59,28 +59,6 @@ const oneOf =
   (values: string): SemanticGenerator =>
   (f) =>
     pickOne(randomOf(f), values.split(" "));
-
-/** Words of the locale. Faker's own `lorem` methods take ten times longer. */
-function words(f: Faker, min: number, max: number): string {
-  const { word } = f.definitions.lorem;
-  const random = randomOf(f);
-  let text = pickOne(random, word);
-  for (let i = intBetween(random, min, max); i > 1; i--) {
-    text += ` ${pickOne(random, word)}`;
-  }
-  return text;
-}
-
-/** Text that names something without pretending to know what. */
-const phrase =
-  (min: number, max: number): SemanticGenerator =>
-  (f) => {
-    const text = words(f, min, max);
-    return text[0]!.toUpperCase() + text.slice(1);
-  };
-const label = phrase(2, 2);
-const title = phrase(2, 5);
-const sentence: SemanticGenerator = (f) => `${phrase(4, 9)(f)}.`;
 
 /** Lowercase words joined by dashes; `undefined` without any Latin letter. */
 export function slugOf(text: string): string | undefined {
@@ -143,19 +121,22 @@ const TEXTS: readonly Row[] = [
   [
     "description summary bio excerpt extrait message comment commentaire note " +
       "remark remarque feedback reason motif raison instructions",
-    sentence,
+    (f) => fast.sentence(f),
   ],
-  ["title titre headline subtitle soustitre subject objet caption", title],
+  [
+    "title titre headline subtitle soustitre subject objet caption",
+    (f) => fast.phrase(f, 2, 5),
+  ],
   [
     "content contenu body",
-    (f) => `${sentence(f)} ${sentence(f)} ${sentence(f)}`,
+    (f) => `${fast.sentence(f)} ${fast.sentence(f)} ${fast.sentence(f)}`,
   ],
-  ["question", (f) => `${title(f)}?`],
-  ["tag keyword motcle", (f) => words(f, 1, 1)],
+  ["question", (f) => `${fast.phrase(f, 2, 5)}?`],
+  ["tag keyword motcle", (f) => fast.words(f)],
   [
     "slug",
     (f) =>
-      slugOf(words(f, 3, 3)) ??
+      slugOf(fast.words(f, 3)) ??
       characters(randomOf(f), 12, "abcdefghijklmnopqrstuvwxyz"),
   ],
   // The web
@@ -222,7 +203,8 @@ export const DEFAULT_SEMANTICS: Readonly<Record<string, SemanticGenerator>> =
 
 /** Senses {@link nameKey} gives to a name, which no key has by itself. */
 const INTERNAL: readonly Row[] = [
-  ["@name", label],
+  // Names something without pretending to know what.
+  ["@name", (f) => fast.phrase(f, 2, 2)],
   ["@state", (f) => f.location.state()],
   ["@unit", (f) => f.location.secondaryAddress()],
   ["@team", (f) => f.person.jobArea()],

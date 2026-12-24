@@ -335,19 +335,31 @@ const KNOWN: Placeholders<unknown> = {
   "location.city": city,
 };
 
-export const sentence = perLocale(
-  (faker) => faker.lorem.sentence(),
+/** As many words as asked, separated by spaces. */
+export const words: Draw<number> = perLocale(
+  (faker, count) => faker.lorem.words(count),
   ({ lorem }) => {
-    const words = listOf(lorem?.word);
-    return (faker) => {
-      let text = "";
-      for (let left = intBetween(randomOf(faker), 3, 10); left > 0; left--) {
-        text += choose(faker, words) + (left > 1 ? " " : ".");
+    const known = listOf(lorem?.word);
+    return (faker, count = 1) => {
+      let text = choose(faker, known);
+      for (let left = count; left > 1; left--) {
+        text += ` ${choose(faker, known)}`;
       }
-      return text[0]!.toUpperCase() + text.slice(1);
+      return text;
     };
   },
 );
+
+/** Between `min` and `max` words, the first with a capital letter. */
+export function phrase(faker: Faker, min: number, max: number): string {
+  const count = intBetween(randomOf(faker), min, max);
+  // Only that word is read: a text that is built bit by bit is slow to be.
+  const first = words(faker, 1);
+  const start = first[0]!.toUpperCase() + first.slice(1);
+  return count > 1 ? `${start} ${words(faker, count - 1)}` : start;
+}
+
+export const sentence: Draw = (faker) => `${phrase(faker, 3, 10)}.`;
 
 /** Leaves nothing to chance: its user names all are `<first>.<last>0`. */
 let steady: Faker | undefined;
