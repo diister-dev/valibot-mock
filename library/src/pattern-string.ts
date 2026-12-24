@@ -77,6 +77,10 @@ const LONGEST_BINDING = 24;
 const PLANS = new Map<string, StringPlanResult>();
 const PLANS_LIMIT = 512;
 
+const TOO_DEEP: StringPlanResult = {
+  infeasible: "the pattern is unsupported: it nests too deeply",
+};
+
 /**
  * Prepares the drawing of strings under `constraints`, or tells why there is
  * none. Plans are cached; holding on to one still saves building its key.
@@ -87,6 +91,8 @@ export function planString(constraints: StringConstraints): StringPlanResult {
   const cached = PLANS.get(key);
   if (cached) return cached;
   const result = build(constraints);
+  // Less of the stack may be in use the next time.
+  if (result === TOO_DEEP) return result;
   if (PLANS.size >= PLANS_LIMIT) PLANS.delete(PLANS.keys().next().value!);
   PLANS.set(key, result);
   return result;
@@ -100,7 +106,7 @@ function build(constraints: StringConstraints): StringPlanResult {
       return { infeasible: `the pattern is unsupported: ${error.message}` };
     }
     if (error instanceof RangeError) {
-      return { infeasible: "the pattern is unsupported: it nests too deeply" };
+      return TOO_DEEP;
     }
     // The parser is older than the syntax the runtime accepts.
     if (error instanceof SyntaxError) {

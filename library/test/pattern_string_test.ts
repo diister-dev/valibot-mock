@@ -5,6 +5,7 @@ import {
   assertEquals,
   assertNotEquals,
   assertStringIncludes,
+  assertThrows,
 } from "./+assert.ts";
 import {
   planString,
@@ -496,6 +497,23 @@ test("plans outlive the cache, which is bounded", () => {
   assert(planned(input) !== plan, "the oldest plan should be gone");
   assertEquals(plan.draw(seeded(9)), before);
   assertEquals(planned(input).draw(seeded(9)), before);
+});
+
+test("a plan that failed for want of stack is made again", () => {
+  const input = constraints(/^(?:stack(?:-[a-z]+)*)$/);
+  const reasons = new Set<string>();
+  const dive = (): void => {
+    try {
+      dive();
+    } finally {
+      if (reasons.size === 0) {
+        const result = planString(input);
+        if ("infeasible" in result) reasons.add(result.infeasible);
+      }
+    }
+  };
+  assertThrows(dive, RangeError);
+  draws(input);
 });
 
 test("global and sticky patterns keep no state", () => {
