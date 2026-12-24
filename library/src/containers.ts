@@ -6,11 +6,13 @@ import { collectionBounds } from "./leaves.ts";
 import {
   attempt,
   type Compile,
+  type Compiled,
   type Compiler,
   FAILED,
   type Plan,
   run,
 } from "./plan.ts";
+import { pickOne } from "./random.ts";
 import { heightOf } from "./recursion.ts";
 import {
   type AnySchema,
@@ -282,79 +284,39 @@ export const compileTuple: Compile = (head, items, compiler) => {
 
 /** Consecutive duplicates that end a collection which is large enough. */
 const PATIENCE = 20;
-/** Draws of a member before what its name suggests is taken for used up. */
+/** The same before what the name of a member suggests is taken for used up. */
 const MAX_NAMED = 5;
 
-/**
- * Grows a collection of distinct members up to a size. A short list of
- * possible members is completed from the list: drawing the last missing one
- * at random could take forever.
- */
-function grow(
-  state: State,
-  { min, size }: { min: number; size: number },
-  domain: readonly unknown[] | null,
-  count: () => number,
-  has: (member: unknown) => boolean,
-  draw: () => unknown,
-  add: (member: unknown) => void,
-): void {
-  const { maxAttempts } = state.options;
-  const target = domain === null ? size : Math.min(size, domain.length);
-  let duplicates = 0;
-  while (count() < target) {
-    let member = draw();
-    if (has(member)) {
-      duplicates++;
-      if (domain !== null && duplicates > PATIENCE) {
-        const missing = domain.filter((value) => !has(value));
-        if (missing.length === 0) return;
-        member = missing[Math.floor(state.random() * missing.length)];
-      } else if (duplicates <= (count() < min ? maxAttempts : PATIENCE)) {
-        continue;
-      } else return;
-    }
-    duplicates = 0;
-    add(member);
-  }
-}
-
-const SIZES = new Set(["size", "min_size", "max_size"]);
-const ENTRIES = new Set(["entries", "min_entries", "max_entries"]);
-
-interface Collection<T> {
+interface Collection {
   type: string;
   /** What makes a member distinct: the key, or the item of a set. */
   member: AnySchema;
+  /** `null` for a set. */
   value: AnySchema | null;
+  /** The actions that bound its size. */
   sizes: ReadonlySet<string>;
   /** Fewest members drawn when the schema leaves it open. */
   freeMin: number;
-  create: () => T;
-  count: (target: T) => number;
-  has: (target: T, member: unknown) => boolean;
-  add: (target: T, member: unknown, value: unknown) => void;
-  /** The last segment of the path of a value. */
-  segment: (target: T, member: unknown) => string;
+  /** Whether a value can be a member. */
+  takes: (member: unknown) => boolean;
 }
 
 /** What maps, sets and records share: a size, and members told apart. */
-function compileCollection<T>(
-  collection: Collection<T>,
+function compileCollection(
+  { type, member, value, sizes, freeMin, takes }: Collection,
   items: readonly PipeItem[],
   compiler: Compiler,
-) {
-  const { type, member, value, sizes, create, count, has, add, segment } =
-    collection;
-  const children = value === null ? [member] : [member, value];
-  const { defaultCollectionMaxSize } = compiler.defaults;
-  const bounds = collectionBounds(items, defaultCollectionMaxSize);
-  const domain = domainOf(member)?.filter((one) => !has(create(), one)) ?? null;
-  const smallest = Math.min(
-    Math.max(bounds.min, collection.freeMin),
-    bounds.max,
+): Compiled {
+  const bounds = collectionBounds(
+    items,
+    compiler.defaults.defaultCollectionMaxSize,
   );
-  const drawSize = compileSize({ min: bounds.min, max: bounds.max }, children);
+  const domain = domainOf(member)?.filter(takes) ?? null;
+  const smallest = Math.min(Math.max(bounds.min, freeMin), bounds.max);
+  const drawSize = compileSize(
+    bounds,
+    value === null ? [member] : [member, value],
+  );
   const sized = items.some((item) => sizes.has(item.type));
   let memberPlan: Plan | undefined;
   let valuePlan: Plan | undefined;
@@ -364,13 +326,13 @@ function compileCollection<T>(
       isProven(items, sizes) &&
       bounds.min <= bounds.max &&
       (!sized || isIdentity(member)),
-    draw: (state: State, key: Key) => {
+    draw: (state, key) => {
       assertPossible(bounds, state, type);
-      const target = create();
+      const drawn = value === null ? new Set() : new Map();
       let size = drawSize(state);
       if (size < smallest && !isTight(state)) size = smallest;
-      if (size === 0) return target;
-      const { path, depth, nesting } = state;
+      if (size === 0) return drawn;
+      const { path, depth, nesting, options } = state;
       const prefix = below(path);
       const under = unlinked(key);
       const members = (memberPlan ??= compiler.plan(member, state));
@@ -381,90 +343,91 @@ function compileCollection<T>(
         (isPassedOver(state, members) ||
           (values !== null && isPassedOver(state, values)))
       ) {
-        return target;
+        return drawn;
       }
+      const isHooked = options.resolve !== null || members.fake !== null;
+      const listed = isHooked ? null : domain;
+      if (listed !== null) size = Math.min(size, listed.length);
+      const isNew = (one: unknown) => takes(one) && !drawn.has(one);
       let current = members;
-      /** Members drawn since the last new one. */
-      let draws = 0;
+      let duplicates = 0;
       try {
-        grow(
-          state,
-          { min: bounds.min, size },
-          state.options.resolve === null && members.fake === null
-            ? domain
-            : null,
-          () => count(target),
-          (one) => has(target, one),
-          () => {
-            current = members;
-            state.path = values === null ? prefix + count(target) : path;
-            // There are only so many countries.
-            const isUsedUp = ++draws > MAX_NAMED;
-            return run(members, state, isUsedUp ? UNNAMED : under, 0);
-          },
-          (one) => {
-            let drawn: unknown;
-            if (values !== null) {
-              current = values;
-              state.path = prefix + segment(target, one);
-              drawn = run(values, state, under, 0);
-            }
-            add(target, one, drawn);
-            draws = 0;
-          },
-        );
+        while (drawn.size < size) {
+          current = members;
+          state.path = values === null ? prefix + drawn.size : path;
+          // There are only so many countries.
+          const isNamed = duplicates < MAX_NAMED;
+          let one = run(members, state, isNamed ? under : UNNAMED, 0);
+          if (!isNew(one)) {
+            duplicates++;
+            const isShort = drawn.size < bounds.min;
+            if (listed !== null && duplicates > PATIENCE) {
+              // Drawing the last missing one at random could take forever.
+              const missing = listed.filter(isNew);
+              if (missing.length === 0) break;
+              one = pickOne(state.random, missing);
+            } else if (
+              duplicates > (isShort ? options.maxAttempts : PATIENCE)
+            ) {
+              break;
+            } else continue;
+          }
+          duplicates = 0;
+          if (values === null) (drawn as Set<unknown>).add(one);
+          else {
+            current = values;
+            state.path = prefix + (type === "record" ? one : drawn.size);
+            const content = run(values, state, under, 0);
+            (drawn as Map<unknown, unknown>).set(one, content);
+          }
+        }
       } catch (error) {
-        if (count(target) < bounds.min) throw error;
+        if (drawn.size < bounds.min) throw error;
         recover(error, state, current, { path, depth, nesting });
       }
-      if (count(target) > 0) {
+      if (drawn.size > 0) {
         succeed(state, members);
         if (values !== null) succeed(state, values);
       }
       state.path = path;
-      if (count(target) < bounds.min) {
+      if (drawn.size < bounds.min) {
         throw failure(
           state,
           type,
-          `only ${count(target)} distinct members were found, ${bounds.min} are needed`,
+          `only ${drawn.size} distinct members were found, ${bounds.min} are needed`,
         );
       }
-      return target;
+      return drawn;
     },
   };
 }
 
+const SIZES = new Set(["size", "min_size", "max_size"]);
+const ENTRIES = new Set(["entries", "min_entries", "max_entries"]);
+
 export const compileMap: Compile = (head, items, compiler) =>
-  compileCollection<Map<unknown, unknown>>(
+  compileCollection(
     {
       type: "map",
       member: head.key,
       value: head.value,
       sizes: SIZES,
       freeMin: 0,
-      create: () => new Map(),
-      count: (map) => map.size,
-      has: (map, key) => map.has(key),
-      add: (map, key, value) => map.set(key, value),
-      segment: (map) => `${map.size}`,
+      takes: () => true,
     },
     items,
     compiler,
   );
 
 export const compileSet: Compile = (head, items, compiler) =>
-  compileCollection<Set<unknown>>(
+  compileCollection(
     {
       type: "set",
       member: head.value,
       value: null,
       sizes: SIZES,
       freeMin: 0,
-      create: () => new Set(),
-      count: (set) => set.size,
-      has: (set, item) => set.has(item),
-      add: (set, item) => set.add(item),
-      segment: (set) => `${set.size}`,
+      takes: () => true,
     },
     items,
     compiler,
@@ -475,33 +438,24 @@ function isDropped(name: unknown): boolean {
   return name === "__proto__" || name === "prototype" || name === "constructor";
 }
 
-interface Entries {
-  values: Record<string, unknown>;
-  count: number;
-}
-
 export const compileRecord: Compile = (head, items, compiler) => {
-  const { proven, draw } = compileCollection<Entries>(
+  const { proven, draw } = compileCollection(
     {
       type: "record",
       member: head.key,
       value: head.value,
       sizes: ENTRIES,
       freeMin: 1,
-      create: () => ({ values: {}, count: 0 }),
-      count: (record) => record.count,
       // The keys of an object are strings: any other one would be parsed as
       // another value than the one drawn.
-      has: ({ values }, key) =>
-        typeof key !== "string" || isDropped(key) || Object.hasOwn(values, key),
-      add: (record, key, value) => {
-        record.values[key as string] = value;
-        record.count++;
-      },
-      segment: (_, key) => key as string,
+      takes: (key) => typeof key === "string" && !isDropped(key),
     },
     items,
     compiler,
   );
-  return { proven, draw: (state, key) => draw(state, key).values };
+  return {
+    proven,
+    draw: (state, key, mode) =>
+      Object.fromEntries(draw(state, key, mode) as Map<string, unknown>),
+  };
 };

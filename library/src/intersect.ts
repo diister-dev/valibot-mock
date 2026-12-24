@@ -5,9 +5,10 @@
  * otherwise the values of one are tried on the others.
  */
 import * as v from "valibot";
-import { eligibleOptions, pickOne } from "./choices.ts";
+import { eligibleOptions } from "./choices.ts";
 import { getFakeGenerator } from "./fake.ts";
 import { type Compile, type Compiler, FAILED, run } from "./plan.ts";
+import { pickOne } from "./random.ts";
 import { heightOf, isRecursive } from "./recursion.ts";
 import {
   type AnySchema,
@@ -65,7 +66,7 @@ export const compileIntersect: Compile = (head, _items, compiler) => {
           state.random() < EMPTY_SHARE);
       if (allowed.length === 0) return drawSelection(state, key, true);
       const value = isEmpty ? FAILED : drawSelection(state, key, false);
-      return value === FAILED ? pickOne(allowed, state) : value;
+      return value === FAILED ? pickOne(state.random, allowed) : value;
     },
   };
 };
@@ -154,7 +155,7 @@ function select(
         throw failure(state, "intersect", "its options exclude each other");
       }
       chosen = true;
-      pending.push(pickOne(eligible, state));
+      pending.push(pickOne(state.random, eligible));
       continue;
     }
     const schema = pending.pop();
@@ -363,5 +364,5 @@ function drawParts(
   }
   // The values of one part may suit the others: the parse tells, and another
   // one is tried when they do not.
-  return draw(pickOne(parts, state));
+  return draw(pickOne(state.random, parts));
 }

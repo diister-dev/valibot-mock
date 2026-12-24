@@ -10,6 +10,7 @@ import {
   type Plan,
   run,
 } from "./plan.ts";
+import { pickOne } from "./random.ts";
 import {
   canBeMissing,
   emptyValuesOf,
@@ -91,7 +92,7 @@ function drawEmpty(
       : values.filter((value) => !refusedBy(mode, value));
   const value =
     allowed.length > 1
-      ? pickOne(allowed, state)
+      ? pickOne(state.random, allowed)
       : allowed.length === 1
         ? allowed[0]
         : NONE;
@@ -143,10 +144,6 @@ function isRefused({ type }: AnySchema, mode: number): boolean {
   return type in EMPTY_TYPES && refusedBy(mode, EMPTY_TYPES[type]);
 }
 
-export function pickOne<T>(values: readonly T[], state: State): T {
-  return values[Math.floor(state.random() * values.length)]!;
-}
-
 /**
  * The options to draw from, without those that can only be empty where that is
  * refused and, within a deep recursion, those that do not end soonest.
@@ -187,7 +184,7 @@ export const compileChoice: Compile = (head, items, compiler) => {
       const usual =
         inner === 0 && state.memory.failed.size === 0 && !isTight(state);
       if (usual && options.length > 0) {
-        const plan = planOf(pickOne(options, state), state);
+        const plan = planOf(pickOne(state.random, options), state);
         const value = attempt(plan, state, key, inner);
         if (value !== FAILED) return value;
       }
@@ -198,7 +195,7 @@ export const compileChoice: Compile = (head, items, compiler) => {
       );
       if (promising.length > 0) left = promising;
       while (left.length > 0) {
-        const option = pickOne(left, state);
+        const option = pickOne(state.random, left);
         const value = attempt(planOf(option, state), state, key, inner);
         if (value !== FAILED) return value;
         cause = state.lastFailure;

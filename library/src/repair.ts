@@ -30,7 +30,9 @@ import { copyDates } from "./validate.ts";
  * the values chance gives it.
  */
 const PATIENCE = 10;
-/** Refusals in a row, over all the values of a generator, that end it. */
+/** Draws of the linked fields alone, before the edits that favour some values. */
+const REDRAWS = 6;
+/** Refusals in a row, over all the values of a generator, that make both 1. */
 const MAX_PATIENT = 40;
 /** Refused draws of one value that are edited. */
 const MAX_REPAIRS = 2;
@@ -53,18 +55,25 @@ export function repair(
   const { refused } = state.memory;
   const refusals = (refused.get(plan) ?? 0) + 1;
   refused.set(plan, refusals);
-  const patience = refusals > MAX_PATIENT ? 1 : PATIENCE;
-  const first = Math.min(patience, state.options.maxAttempts);
+  const isPatient = refusals <= MAX_PATIENT;
+  const first = Math.min(isPatient ? PATIENCE : 1, state.options.maxAttempts);
   if (drawn < first || drawn >= first + MAX_REPAIRS) return false;
   const { path, refusal } = state;
-  const isRepaired = edit(plan, state, key, value);
+  const redraws = isPatient ? REDRAWS : 1;
+  const isRepaired = edit(plan, state, key, value, redraws);
   state.path = path;
   // The error to report is that of the draw, not that of an edit.
   if (!isRepaired) state.refusal = refusal;
   return isRepaired;
 }
 
-function edit(plan: Plan, state: State, key: Key, value: object): boolean {
+function edit(
+  plan: Plan,
+  state: State,
+  key: Key,
+  value: object,
+  redraws: number,
+): boolean {
   const { path } = state;
   const pipe = itemsOf(plan.schema);
   const look = () => {
@@ -94,7 +103,7 @@ function edit(plan: Plan, state: State, key: Key, value: object): boolean {
     );
     const changes: Change[] = [];
     const tools = createTools(plan, state, changes);
-    for (const _ of edits(links, tools)) {
+    for (const _ of edits(links, tools, redraws)) {
       if (--left < 0 || ++state.refusals > MAX_REFUSALS) return false;
       if (isValid(plan, state, value)) {
         const from = changes.length;
@@ -259,28 +268,26 @@ function follow(
 }
 
 /** Every edit worth a try, those that favour no value first. */
-function* edits(links: Links, tools: Tools): Edits {
+function* edits(links: Links, tools: Tools, redraws: number): Edits {
   yield* reorder(links, tools);
-  yield* drawAnew(links, tools, true);
+  yield* drawAnew(links, tools, true, redraws);
   yield* fill(links, tools);
   yield* tellApart(links, tools);
   yield* addUp(links, tools);
   yield* derive(links, tools);
   // The check may refuse whatever the names suggest.
-  yield* drawAnew(links, tools, false);
+  yield* drawAnew(links, tools, false, REDRAWS);
 }
-
-/** Draws of the fields alone. */
-const REDRAWS = 6;
 
 /** The fields all at once, then one of them, in turn. */
 function* drawAnew(
   { free }: Links,
   { pick, redraw }: Tools,
   named: boolean,
+  times: number,
 ): Edits {
   if (free.length === 0) return;
-  for (let i = 0; i < REDRAWS; i++) {
+  for (let i = 0; i < times; i++) {
     const some = i % 2 === 0 ? free : [pick(free)];
     if (some.every((field) => redraw(field, { named }))) yield;
   }
