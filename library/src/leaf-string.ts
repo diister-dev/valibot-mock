@@ -144,7 +144,8 @@ function kindOf(pipe: Pipe): SemanticKind {
   const isFree =
     formats.length === 0 &&
     pipe.within(LENGTHS) &&
-    (pipe.change === undefined || targetOf(pipe) === null);
+    (pipe.change === undefined ||
+      (targetOf(pipe)?.type ?? "string") === "string");
   return isFree ? "string" : "constrained";
 }
 
@@ -266,14 +267,21 @@ function textWays(
 }
 
 function formatWays(named: PipeItem, shape: Shape, pipe: Pipe): Way<string>[] {
-  const { realistic, fit, patterns, isChecksummed } = FORMATS[named.type]!;
+  const { realistic, fit, patterns, isChecksummed, soft } =
+    FORMATS[named.type]!;
   const { parts } = shape;
   const ways: Way<string>[] = [];
   if (realistic) {
     const draw: Draw<string> =
       fit && lengthOf(parts) > 0
-        ? (random, faker, path) =>
-            fit(realistic(random, faker, path)!, parts, faker.lorem.word())
+        ? (random, faker, path) => {
+            const value = realistic(random, faker, path)!;
+            const isFit =
+              value.startsWith(parts.startsWith) &&
+              value.includes(parts.middle) &&
+              value.endsWith(parts.endsWith);
+            return isFit ? value : fit(value, parts, faker.lorem.word());
+          }
         : realistic;
     ways.push(
       () => draw,
@@ -283,6 +291,7 @@ function formatWays(named: PipeItem, shape: Shape, pipe: Pipe): Way<string>[] {
   // The format's own pattern is implied by the narrower ones.
   const others = shape.patterns.filter((regex) => regex !== named.requirement);
   const loose = loosened(shape);
+  loose.soft = Math.max(loose.soft, soft ?? 0);
   for (const narrow of patterns) {
     ways.push(() => {
       const draw = patterned(loose, [narrow, ...others]);
@@ -368,11 +377,20 @@ function wordWays(shape: Shape): Way<string>[] {
   return ways;
 }
 
+/** The type a validation is for, which its requirement often tells. */
+export function typeAsked({ type, requirement }: PipeItem): string {
+  if (/value$|multiple_of/.test(type)) {
+    return requirement instanceof Date ? "date" : typeof requirement;
+  }
+  return /integer|finite/.test(type) ? "number" : "string";
+}
+
 /** Types written as text that a conversion reads back. */
 const TARGETS: Readonly<Record<string, string>> = {
   to_number: "number",
   to_bigint: "bigint",
   to_date: "date",
+  to_string: "string",
   parse_json: "json",
   parse_boolean: "boolean",
 };
@@ -382,13 +400,21 @@ const TARGETS: Readonly<Record<string, string>> = {
  * nobody can read, a schema of another type still tells what it returns:
  * `pipe(string(), transform((s) => new Date(s)), date())`.
  */
-function targetOf(pipe: Pipe): { type: string; isGuessed: boolean } | null {
+export function targetOf(
+  pipe: Pipe,
+): { type: string; isGuessed: boolean } | null {
   const type = TARGETS[typeOf(pipe.change!)];
   if (type) return { type, isGuessed: false };
   if (!["transform", "raw_transform"].includes(pipe.change!.type)) return null;
   const next = pipe.rest.find(({ kind }) => kind !== "metadata");
-  return next?.kind === "schema" && Object.hasOwn(WRITERS, next.type)
-    ? { type: next.type, isGuessed: true }
+  const asked = next?.kind === "validation" ? typeAsked(next) : next?.type;
+  // Most functions from text to text do with any, but a format is seldom met
+  // by chance: more likely, the function cleans what already is close to it.
+  const isMet =
+    asked === "string" &&
+    !pipe.rest.some(({ requirement }) => requirement instanceof RegExp);
+  return asked !== undefined && !isMet && Object.hasOwn(WRITERS, asked)
+    ? { type: asked, isGuessed: true }
     : null;
 }
 
@@ -397,6 +423,7 @@ const isoUpTo = (end: number) => (value: Date) =>
 
 /** How to write each type so that it is read back, the usual way first. */
 const WRITERS: Readonly<Record<string, readonly ((v: never) => string)[]>> = {
+  string: [String],
   number: [String],
   bigint: [String],
   date: [isoUpTo(24), isoUpTo(10), isoUpTo(16), isoUpTo(19)],

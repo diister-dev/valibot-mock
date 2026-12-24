@@ -38,6 +38,18 @@ test("EXPLICIT max_length still constrains: fit or clean fallback, never truncat
   }
 });
 
+test("a name tells more than what follows a transform", () => {
+  const trimmed = v.pipe(
+    v.string(),
+    v.transform((value) => value.trim()),
+    v.regex(/^\D+$/),
+  );
+  const options = { faker: { locale: [locales.en], seed: 1 } };
+  const draw = (city: v.GenericSchema) =>
+    createMockGenerator(v.object({ city }), options).generate();
+  assertEquals(draw(trimmed), draw(v.string()));
+});
+
 test("partial faker options ({seed} without locale) get the locale default", () => {
   const schema = v.object({ name: v.string() });
   const a = createMockGenerator(schema, { faker: { seed: 7 } }).generate();

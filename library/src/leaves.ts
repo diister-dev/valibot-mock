@@ -25,7 +25,7 @@ import {
   type Pipe,
   readPipe,
 } from "./leaf-pipe.ts";
-import { stringLeaf } from "./leaf-string.ts";
+import { stringLeaf, targetOf, typeAsked } from "./leaf-string.ts";
 import { characters, intBetween, randomOf } from "./random.ts";
 import type { SemanticKind } from "./semantic-ranges.ts";
 import type { Meaning } from "./semantics.ts";
@@ -231,20 +231,16 @@ function compileTarget(
 
 /** Without a schema to tell the type, the validations often do. */
 function anything(pipe: Pipe, defaults: LeafDefaults): Leaf {
-  const validations = pipe.input.filter(({ kind }) => kind === "validation");
-  for (const { type, requirement } of validations) {
-    const target = /value$|multiple_of/.test(type)
-      ? requirement instanceof Date
-        ? "date"
-        : typeof requirement
-      : /integer|finite/.test(type)
-        ? "number"
-        : "string";
-    if (["string", "number", "bigint", "date"].includes(target)) {
-      return compileTarget({ type: target }, pipe.items, defaults);
-    }
-  }
-  return drawFrom([() => (_, faker) => faker.lorem.word()], pipe, "value");
+  const asked = pipe.input
+    .filter(({ kind }) => kind === "validation")
+    .map(typeAsked)
+    .find((type) => ["string", "number", "bigint", "date"].includes(type));
+  // What gets converted is mostly a text: a query parameter, a form field.
+  const isRead = pipe.change !== undefined && targetOf(pipe) !== null;
+  const type = asked ?? (isRead ? "string" : undefined);
+  return type === undefined
+    ? drawFrom([() => (_, faker) => faker.lorem.word()], pipe, "value")
+    : compileTarget({ type }, pipe.items, defaults);
 }
 
 function compileInstance(schema: LeafSchema, pipe: Pipe): Leaf {

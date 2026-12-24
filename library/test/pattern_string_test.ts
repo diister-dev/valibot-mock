@@ -5,6 +5,7 @@ import {
   assertEquals,
   assertNotEquals,
   assertStringIncludes,
+  assertThrows,
 } from "./+assert.ts";
 import {
   planString,
@@ -230,10 +231,25 @@ test("several patterns, a prefix, a suffix and parts hold together", () => {
     constraints([], { minLength: 5, maxLength: 9 }),
     // An end of the text, a line break and accents are not free text.
     constraints(/^(?:-|$)/, { endsWith: "1" }),
-    constraints([/\n{2,}$/, /.{2}/], { maxLength: 9 }),
+    constraints([/\n{2,}$/, /.{2}/], { minLength: 6, maxLength: 9 }),
     constraints([/^[À-ÿa-z]+$/, /^[ -~]*$/]),
   ];
   for (const input of cases) draws(input);
+});
+
+test("an empty group within a repetition still has its say", () => {
+  draws(constraints(/^(?:((?=\B))a*b?)*$/), 200);
+});
+
+test("what lookaheads alone ask for is brought together", () => {
+  const password = [
+    /(?=.*[a-z])/,
+    /(?=.*[A-Z])/,
+    /(?=.*\d)/,
+    /(?=.*[!@#$%^&*])/,
+  ];
+  draws(constraints(password, { minLength: 8 }), 200);
+  draws(constraints([/(?=.*[a-z])(?=.*[A-Z])/, /(?=\D*\d)/, /^.{8,}$/]), 200);
 });
 
 test("a pattern longer than maxLength is infeasible, and says by how much", () => {
@@ -356,10 +372,15 @@ test("values read like text, and still cover their class", () => {
   }
   const names = draws(constraints(/^[A-Za-zÀ-ÖØ-öø-ÿ' -]+$/), 200).join("");
   assert(/[À-ÿ]/.test(names) && /[A-Z]/.test(names) && /[a-z]/.test(names));
-  const mixed = draws(constraints(/^[a-z]{10}$/i), 20).join("");
-  assert(/[A-Z]/.test(mixed) && /[a-z]/.test(mixed));
   // Every digit of a small class comes out.
   assertEquals(new Set(draws(constraints(/^\d{10}$/)).join("")).size, 10);
+});
+
+test("the other case is for when something asks for it", () => {
+  for (const text of draws(constraints(/^[a-f\d]{8}(?:AM|pm)$/i))) {
+    assert(/^[a-f\d]{8}(?:AM|pm)$/.test(text), text);
+  }
+  draws(constraints([/^[a-z]{10}$/i, /[A-Z]/]));
 });
 
 test("some draws put text around a pattern that is not anchored", () => {
@@ -407,6 +428,9 @@ test("constraints that need more room together than apart find it", () => {
 test("strings of any reasonable length are drawn, others refused", () => {
   const long = constraints(/^(?:abc|abcdefg)*$/, { minLength: 5000 });
   assert(draws(long, 2)[0]!.length >= 5000);
+  // However deep the calls of the runtime may go.
+  const ended = [/^[a-z ]+\.$/, /end\.$/, /^(?!.*zz)/];
+  draws(constraints(ended, { minLength: 60_000 }), 2);
   assertStringIncludes(
     infeasible(constraints(/^\w+$/, { minLength: 500_000 })),
     "not supported",
@@ -475,6 +499,23 @@ test("plans outlive the cache, which is bounded", () => {
   assertEquals(planned(input).draw(seeded(9)), before);
 });
 
+test("a plan that failed for want of stack is made again", () => {
+  const input = constraints(/^(?:stack(?:-[a-z]+)*)$/);
+  const reasons = new Set<string>();
+  const dive = (): void => {
+    try {
+      dive();
+    } finally {
+      if (reasons.size === 0) {
+        const result = planString(input);
+        if ("infeasible" in result) reasons.add(result.infeasible);
+      }
+    }
+  };
+  assertThrows(dive, RangeError);
+  draws(input);
+});
+
 test("global and sticky patterns keep no state", () => {
   const pattern = /^[a-z]+$/g;
   draws(constraints(pattern));
@@ -489,6 +530,9 @@ test("large counts, deep nesting and long minimums stay cheap", () => {
   const nested = (depth: number) =>
     new RegExp(`^${"(?:a".repeat(depth)}${")".repeat(depth)}$`);
   draws(constraints(/^(?:a|bcd){1000}$/), 5);
+  draws(constraints(/^(?:(?:a|b){100}){60}$/), 5);
+  draws(constraints(/^(?:a|b){8000}$/), 5);
+  draws(constraints(/^(?:ab|cdef){3000}$/), 5);
   draws(constraints(/^(?:a|b){0,4294967295}$/), 5);
   draws(constraints(v.SLUG_REGEX, { minLength: 20_000 }), 2);
   draws(constraints([/[A-Z]/, /[a-z]/, /\d/], { minLength: 5000 }), 2);
@@ -500,6 +544,11 @@ test("large counts, deep nesting and long minimums stay cheap", () => {
   );
   infeasible(constraints(/^a{4294967295}$/, { maxLength: 10 }));
   assert(Date.now() - started < 1000, `too slow: ${Date.now() - started}ms`);
+});
+
+test("what planning may cost is bounded", () => {
+  const costly = constraints(/^(?:ab|cdef){8000}$/, { minLength: 20_000 });
+  assertStringIncludes(infeasible(costly), "too large");
 });
 
 test("a pattern whose matcher backtracks is not matched in vain", () => {

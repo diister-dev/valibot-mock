@@ -159,7 +159,8 @@ export function hintsFor(
   type: string,
   text: readonly PipeItem[],
   isPadded = false,
-): readonly PipeItem[][] {
+): (readonly PipeItem[])[] {
+  if (type === "string") return [text];
   if (type === "date") return [[]];
   const { min, max } = readBounds(text, ["length"]);
   const natural = [atLeast(isPadded || min < 2 ? 0 : 10 ** (min - 1))];
@@ -184,7 +185,7 @@ function hintedInputs(
   { inputs, change, rest }: Pipe,
   from: string,
 ): (readonly PipeItem[])[] {
-  let hints: readonly PipeItem[][] = [[]];
+  let hints: (readonly PipeItem[])[] = [[]];
   const type = change && typeOf(change);
   if (type === "to_string") hints = hintsFor(from, rest);
   else if (type && ["to_number", "to_bigint", "to_date"].includes(type)) {
@@ -235,8 +236,14 @@ function numberWay(items: readonly PipeItem[]): Draw<number> | string {
       ? (random) => pickOne(random, values)
       : `no exact multiple of ${step} lies between ${low} and ${high}`;
   }
-  const first = Math.ceil(low / step);
-  const last = Math.floor(high / step);
+  let first = Math.ceil(low / step);
+  let last = Math.floor(high / step);
+  // Within the integers that doubles count exactly, unless all lie beyond.
+  const exact = Math.floor(Number.MAX_SAFE_INTEGER / Math.max(1, step));
+  if (first < exact && last > -exact) {
+    first = Math.max(first, -exact);
+    last = Math.min(last, exact);
+  }
   if (first > last) {
     const wanted = step === 1 ? "integer" : `multiple of ${step}`;
     return `no ${wanted} lies between ${low} and ${high}`;

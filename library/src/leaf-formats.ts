@@ -23,6 +23,8 @@ export interface Format {
    * value also has to fit bounds or another pattern.
    */
   patterns: readonly RegExp[];
+  /** Longest text the patterns give of their own when it exceeds the usual. */
+  soft?: number;
   /** Whether the last digit depends on the others. */
   isChecksummed?: boolean;
 }
@@ -48,20 +50,28 @@ function fitEmail(value: string, parts: Parts): string {
   return (text.includes("@") ? text : `${text}@`) + endHost(host, endsWith);
 }
 
-const TOP_LEVEL = /^\.(?:com|net|org|info|biz|io|dev|app|eu|uk|fr|de|es|it)$/;
+const TOP_LEVEL =
+  "\\.(?:com|net|org|info|biz|io|dev|app|tv|co|ai|me|eu|uk|be|fr|de|es|it)";
+const ENDS_HOST = new RegExp(`^${TOP_LEVEL}$`);
+const NAMES_HOST = new RegExp(`^[a-z\\d][a-z\\d.-]*${TOP_LEVEL}(?:/|$)`);
 
 function fitUrl(value: string, parts: Parts, word: string): string {
-  const { startsWith, middle, endsWith } = parts;
-  const host = value.replace(/^https:\/\/|\/$/g, "");
-  let text = startsWith || "https://";
+  const { startsWith, endsWith } = parts;
+  let host = value.replace(/^https:\/\/|\/$/g, "");
+  let text = (startsWith || "https://").replace(/^(https?)(?::\/?)?$/, "$1://");
+  let middle = text.includes(parts.middle) ? "" : parts.middle;
   // `data:` and `mailto:` have no host.
   if (!text.includes("://")) return text + middle + word + endsWith;
   if (/[/.]$/.test(text) && !/:\/\/[^/]+\//.test(text)) {
-    if (middle === "" && TOP_LEVEL.test(endsWith)) {
+    const isNamed = NAMES_HOST.test(middle);
+    if (isNamed || ENDS_HOST.test(middle)) {
+      host = isNamed ? middle : endHost(host, middle);
+      middle = "";
+    } else if (middle === "" && ENDS_HOST.test(endsWith)) {
       return text + endHost(host, endsWith);
     }
     text += host;
-    if (middle + endsWith === "") return text;
+    if (!isNamed && middle + endsWith === "") return text;
   }
   if (!/:\/\/[^/]+\//.test(text)) text += "/";
   // Parts such as `/api/` bring slashes of their own.
@@ -94,6 +104,8 @@ export const FORMATS: Readonly<Record<string, Format>> = {
   url: {
     realistic: (_, faker) => url(faker),
     fit: fitUrl,
+    // For a path to follow the host.
+    soft: 36,
     patterns: [
       new RegExp(
         `^https://${HOST}(?:/|(?:/[a-z\\d]{3,})+(?:\\.[a-z]{2,4})?)?$`,
