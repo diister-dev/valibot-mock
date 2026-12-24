@@ -149,11 +149,19 @@ function resolve(source: string, flags: string, hints: string): CharClass[] {
     chunks[i] ??= CHUNKS[i]!();
     members = [...spread(matched(chunks[i]!), MAX_MEMBERS)];
   }
-  const pattern = new RegExp(`^(?:${source})$`, flags);
+  const whole = `^(?:${source})$`;
+  const pattern = new RegExp(whole, flags);
+  // `/^[a-f]+$/i` reads best in the case it is written in.
+  const written = new RegExp(whole, flags.replace("i", ""));
   return [1, 2]
     .map((width) => members.filter((char) => char.length === width))
     .filter((chars) => chars.length > 0)
-    .map((chars) => new CharClass(weigh(chars), pattern));
+    .map((chars) => {
+      const usual = chars.filter((char) => written.test(char));
+      if (usual.length === 0) return new CharClass(weigh(chars), pattern);
+      const others = chars.filter((char) => !usual.includes(char));
+      return new CharClass(weigh(usual), pattern, others);
+    });
 }
 
 const literals = new Map<string, CharClass>();

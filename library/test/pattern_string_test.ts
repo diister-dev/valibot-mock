@@ -371,10 +371,15 @@ test("values read like text, and still cover their class", () => {
   }
   const names = draws(constraints(/^[A-Za-zÀ-ÖØ-öø-ÿ' -]+$/), 200).join("");
   assert(/[À-ÿ]/.test(names) && /[A-Z]/.test(names) && /[a-z]/.test(names));
-  const mixed = draws(constraints(/^[a-z]{10}$/i), 20).join("");
-  assert(/[A-Z]/.test(mixed) && /[a-z]/.test(mixed));
   // Every digit of a small class comes out.
   assertEquals(new Set(draws(constraints(/^\d{10}$/)).join("")).size, 10);
+});
+
+test("the other case is for when something asks for it", () => {
+  for (const text of draws(constraints(/^[a-f\d]{8}(?:AM|pm)$/i))) {
+    assert(/^[a-f\d]{8}(?:AM|pm)$/.test(text), text);
+  }
+  draws(constraints([/^[a-z]{10}$/i, /[A-Z]/]));
 });
 
 test("some draws put text around a pattern that is not anchored", () => {
