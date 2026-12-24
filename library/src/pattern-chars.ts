@@ -16,6 +16,7 @@ export class CharClass {
   private readonly known = new Map<string, boolean>();
   private readonly pattern: RegExp | null;
   private wide: boolean | undefined;
+  private usual: boolean | undefined;
 
   /** Without a `pattern`, the class is the characters of its table. */
   constructor(
@@ -38,10 +39,18 @@ export class CharClass {
     return accepted;
   }
 
-  /** Whether it accepts any usual character. */
+  /** Whether it accepts any character of a line. */
   get isWide(): boolean {
-    this.wide ??= [...PRINTABLE].every((char) => this.accepts(char));
+    this.wide ??= [...PRINTABLE, "é"].every((char) => this.accepts(char));
     return this.wide;
+  }
+
+  /** Whether it gives nothing but usual characters. */
+  get isUsual(): boolean {
+    this.usual ??= [...this.table, ...this.spare].every((char) =>
+      PRINTABLE.includes(char),
+    );
+    return this.usual;
   }
 }
 

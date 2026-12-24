@@ -62,6 +62,7 @@ export class PatternNode {
     this.index = index;
     this.next = next ?? this;
     if (next) this.measure(next, 0, 0);
+    if (kind === FINISH) this.longest = 0;
   }
 
   measure(next: PatternNode, min: number, max: number): void {
@@ -181,6 +182,8 @@ export class GraphBuilder {
    * on it would be wasted.
    */
   exact = true;
+  /** True while all characters are usual: a condition as wide is not followed. */
+  usual = true;
   /** True once a pattern was found free to go on beyond what it describes. */
   unanchored = false;
   /** The text of the groups that backreferences repeat. */
@@ -205,6 +208,7 @@ export class GraphBuilder {
     node.min = min;
     node.max = max;
     node.measure(next, min * chars.width, max * chars.width);
+    this.usual &&= chars.isUsual;
     return node;
   }
 
@@ -386,7 +390,10 @@ export class GraphBuilder {
         this.exact = false;
         return next;
       }
-      return this.node(node.kind === "start" ? START : FINISH, next);
+      if (node.kind === "start") return this.node(START, next);
+      // What may follow the end of the text is left to the final check too.
+      if (next !== this.end && next !== this.rest) this.exact = false;
+      return this.node(FINISH, next);
     }
     this.exact = false;
     if (node.kind === "word") {

@@ -272,15 +272,11 @@ class Planner {
       }
       start = builder.ahead(node, false, start);
     }
-    // Conditions count in units what some patterns match by code point.
-    const isMixed =
-      conditions.length > 0 &&
-      this.patterns.some(({ flags }) => /[uv]/.test(flags));
     return {
       walker: new Walker(start),
       start,
       shape,
-      exact: builder.exact && !isMixed,
+      exact: builder.exact && (builder.usual || conditions.length === 0),
       unanchored: builder.unanchored,
     };
   }
