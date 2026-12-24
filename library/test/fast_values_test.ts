@@ -1,4 +1,7 @@
-/** Names, places and addresses equal faker's, draw for draw. */
+/**
+ * Names, places and addresses equal faker's, draw for draw: those of the
+ * locked version, as another one may draw the same values in another order.
+ */
 import { test } from "node:test";
 import {
   base,
