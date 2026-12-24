@@ -236,6 +236,10 @@ test("several patterns, a prefix, a suffix and parts hold together", () => {
   for (const input of cases) draws(input);
 });
 
+test("an empty group within a repetition still has its say", () => {
+  draws(constraints(/^(?:((?=\B))a*b?)*$/), 200);
+});
+
 test("a pattern longer than maxLength is infeasible, and says by how much", () => {
   const wording = (min: number, max: number) =>
     `the pattern needs at least ${min} characters, maxLength is ${max}`;

@@ -133,18 +133,18 @@ export class PatternNode {
   }
 
   private sum(left: number): number {
-    const { next, sums } = this;
+    const { next } = this;
     const { width } = this.chars;
     const { shortest, longest } = next;
     // Beyond what the rest can take, there is nothing more to count.
     const beyond = Math.max(0, Math.ceil((left - longest) / width));
     const at = left - beyond * width - shortest;
-    for (let n = sums.length; n <= at; n++) {
-      const before = n < width ? 0 : sums[n - width]!;
-      sums[n] = before + (next.can(shortest + n) ? 1 : 0);
+    for (let n = this.sums.length; n <= at; n++) {
+      const before = n < width ? 0 : this.sums[n - width]!;
+      this.sums[n] = before + (next.can(shortest + n) ? 1 : 0);
       this.pay();
     }
-    return at < 0 ? 0 : sums[at]!;
+    return at < 0 ? 0 : this.sums[at]!;
   }
 
   private pay(): void {
@@ -356,9 +356,12 @@ export class GraphBuilder {
         elements.reduceRight((then, element) => {
           const skipped =
             element.start < first.start && element.type !== "Assertion";
-          return skipped
-            ? then
-            : this.element(element, then, flags, element === first);
+          if (!skipped) {
+            return this.element(element, then, flags, element === first);
+          }
+          // Even empty, it may ask something of what is around it.
+          if (/[$^]|\\b|\(\?[=!<]/i.test(element.raw)) this.exact = false;
+          return then;
         }, next),
       ),
     );
