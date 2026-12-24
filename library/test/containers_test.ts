@@ -345,6 +345,32 @@ test("mapItems() keeps the length that a later action asks for", () => {
   assertEquals(createMockGenerator(items).generate().length, 50);
 });
 
+test("an entry only one side of an intersection declares can be missing", () => {
+  const some = v.object({ d: v.optional(v.string()) });
+  // No string is a number: `d` is never there.
+  const clashing = draw(
+    v.intersect([some, v.record(v.string(), v.number())]) as v.GenericSchema,
+  );
+  assert(clashing.every((value) => !Object.hasOwn(value as object, "d")));
+  const matching = [
+    ...draw(v.intersect([some, v.record(v.string(), v.string())])),
+    ...draw(v.intersect([some, v.objectWithRest({}, v.string())])),
+  ];
+  assert(matching.some((value) => "d" in value));
+  assert(matching.some((value) => !("d" in value)));
+});
+
+test("an intersection with entries named like members of Object.prototype", () => {
+  const other = v.object({ b: v.string() });
+  // Not `constructor`: valibot itself refuses to merge an object with one.
+  for (const name of ["toString", "valueOf"]) {
+    const named = v.object({ [name]: v.string() });
+    for (const value of draw(v.intersect([named, other]), 10)) {
+      assertEquals(Object.keys(value).sort(), ["b", name].sort());
+    }
+  }
+});
+
 test("fake() on one side of an intersection is used", () => {
   const schema = v.intersect([
     v.pipe(

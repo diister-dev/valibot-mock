@@ -22,6 +22,7 @@ import {
   chronological,
   emoji,
   FORMATS,
+  inYearsOf,
   isChecksummed,
   isChronological,
   type Parts,
@@ -285,6 +286,10 @@ function ownWays(
         way(patterned({ ...shape, startsWith: "202" }, patterns))(),
       );
     }
+    ways.push(() => {
+      const like = patterned(shape, patterns);
+      return typeof like === "string" ? like : { draw: inYearsOf(time, like) };
+    });
   } else if (formats.includes("emoji")) {
     const draw = emoji({ ...shape, length: shape });
     ways.push(way(draw ?? "no sequence of emoji has the size asked for"));

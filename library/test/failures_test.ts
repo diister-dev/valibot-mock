@@ -271,3 +271,42 @@ test("a branch that is hard to draw does not vanish over time", () => {
   const filled = later.filter((value) => value.many.length > 0).length;
   assert(filled > 20, `${filled} of 200`);
 });
+
+test("an intersection reports its own failure, not one of another node", () => {
+  const never = (key: string) =>
+    v.object({
+      k: v.string(),
+      [key]: v.pipe(
+        v.string(),
+        v.check(() => false),
+      ),
+    });
+  const generator = createMockGenerator(
+    v.object({
+      other: v.optional(never("z")),
+      both: v.intersect([
+        v.union([never("x"), never("y")]),
+        v.object({ q: v.string() }),
+      ]),
+    }),
+    { faker: { seed: 1 }, maxAttempts: 5 },
+  );
+  for (let i = 0; i < 300; i++) {
+    const { path } = assertThrows(
+      () => generator.generate(),
+      MockGenerationError,
+    );
+    assert(path.startsWith("both"), path);
+  }
+});
+
+test("a message shows the ends of a long path, the error all of it", () => {
+  const name = "x".repeat(500);
+  const error = assertThrows(
+    () => createMockGenerator(v.object({ [name]: v.never() })).generate(),
+    MockGenerationError,
+    "…",
+  );
+  assertEquals(error.path, name);
+  assert(error.message.length < 400);
+});

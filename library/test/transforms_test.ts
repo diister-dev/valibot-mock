@@ -450,3 +450,33 @@ test("a transformation that moves its date moves it once", () => {
     for (const date of deep.set) assert(date.getUTCFullYear() <= 2026);
   }
 });
+
+test("a value of a hook is parsed as it is: subclasses, cycles", () => {
+  class Day extends Date {}
+  const day = new Day(5);
+  const own = v.object({
+    day: v.pipe(
+      v.instance(Day),
+      fake(() => day),
+      v.transform((value) => [value]),
+    ),
+  });
+  assert(createMockGenerator(own).generate().day[0] === day);
+
+  const cyclic = v.object({
+    any: v.pipe(
+      v.any(),
+      fake(() => {
+        const value: { self?: unknown; list?: unknown[] } = {};
+        value.self = value;
+        value.list = [value];
+        return value;
+      }),
+      v.check((value) => value.self === value && value.list[0] === value),
+      v.transform((value) => Object.keys(value)),
+    ),
+  });
+  assertEquals(createMockGenerator(cyclic).generate(), {
+    any: ["self", "list"],
+  });
+});

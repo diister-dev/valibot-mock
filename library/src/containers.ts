@@ -25,6 +25,7 @@ import {
 import { normalizeSemanticKey } from "./semantics.ts";
 import {
   ABSENT,
+  assign,
   failure,
   isPassedOver,
   isTight,
@@ -69,20 +70,6 @@ interface Entry {
   schema: AnySchema;
   /** Made on first use. */
   plan: Plan | undefined;
-}
-
-/** Defines an own property whatever its name: `__proto__` is a setter. */
-function assign(target: object, name: string, value: unknown): void {
-  if (name !== "__proto__") {
-    (target as Record<string, unknown>)[name] = value;
-    return;
-  }
-  Object.defineProperty(target, name, {
-    value,
-    configurable: true,
-    enumerable: true,
-    writable: true,
-  });
 }
 
 export const compileObject: Compile = (head, items, compiler) => {

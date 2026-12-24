@@ -172,6 +172,7 @@ export class NodeBuilder {
   /** Zero-width nodes made so far. */
   conditions = 0;
   private count = 0;
+  private readonly characters = new Map<number, PatternNode>();
 
   constructor(limit: number) {
     this.limit = limit;
@@ -197,9 +198,17 @@ export class NodeBuilder {
     return node;
   }
 
-  /** One character of class `id`. */
+  /**
+   * One character of class `id`. Shared, so that a list of thousands of words
+   * weighs one node a word and not one a letter.
+   */
   char(id: number, width: number): PatternNode {
-    return this.run(width === 2 ? [id, TAIL] : [id]);
+    let node = this.characters.get(id);
+    if (!node) {
+      node = this.run(width === 2 ? [id, TAIL] : [id]);
+      this.characters.set(id, node);
+    }
+    return node;
   }
 
   span(id: number, min: number, max: number): PatternNode {
@@ -252,19 +261,25 @@ export class NodeBuilder {
 
   sequence(parts: readonly PatternNode[]): PatternNode {
     const kids: PatternNode[] = [];
+    let run: PatternNode[] = [];
+    const flush = () => {
+      if (run.length === 1) kids.push(run[0]!);
+      if (run.length > 1) kids.push(this.run(run.flatMap(({ ids }) => ids)));
+      run = [];
+    };
     for (const part of parts) {
       if (part.lengths.length === 0) return this.never();
       const inner = part.kind === SEQUENCE ? part.kids : [part];
       for (const kid of inner) {
-        const last = kids[kids.length - 1];
-        if (kid.kind === RUN && kid.ids.length === 0) continue;
-        if (kid.kind === RUN && last?.kind === RUN) {
-          kids[kids.length - 1] = this.run([...last.ids, ...kid.ids]);
+        if (kid.kind === RUN) {
+          if (kid.ids.length > 0) run.push(kid);
         } else {
+          flush();
           kids.push(kid);
         }
       }
     }
+    flush();
     if (kids.length === 0) return this.run([]);
     if (kids.length === 1) return kids[0]!;
     const after: Lengths[] = new Array(kids.length);

@@ -62,13 +62,9 @@ export const compileIntersect: Compile = (head, _items, compiler) => {
         allowed.length > 0 &&
         ((isTight(state) && heightOf(head, NO_EMPTY) > 0) ||
           state.random() < EMPTY_SHARE);
-      const value = isEmpty ? FAILED : drawSelection(state, key);
-      if (value !== FAILED) return value;
-      if (allowed.length > 0) return pickOne(allowed, state);
-      throw (
-        state.lastFailure ??
-        failure(state, "intersect", "its options have no value in common")
-      );
+      if (allowed.length === 0) return drawSelection(state, key, true);
+      const value = isEmpty ? FAILED : drawSelection(state, key, false);
+      return value === FAILED ? pickOne(allowed, state) : value;
     },
   };
 };
@@ -82,15 +78,17 @@ interface Selection {
 
 /**
  * Draws a value that is not empty: other options of the choices are selected
- * for as long as those tried have no value in common.
+ * for as long as those tried have no value in common. When none has, it throws
+ * if a value is `required`, and returns {@link FAILED} otherwise.
  */
 function createDraw(options: readonly AnySchema[], compiler: Compiler) {
   const excludes = remember(exclude);
   const selectionOf = createStore(excludes);
-  return (state: State, key: string): unknown => {
+  return (state: State, key: string, required: boolean): unknown => {
     const { path, depth, nesting } = state;
     const { maxAttempts } = state.options;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let last: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       let blamed: object = options;
       let another = true;
       try {
@@ -98,7 +96,14 @@ function createDraw(options: readonly AnySchema[], compiler: Compiler) {
         const selection = selectionOf(selected.parts);
         blamed = selection;
         another = selected.chosen;
-        if (another && isPassedOver(state, selection)) continue;
+        // The last one is tried whatever is known of it.
+        if (
+          another &&
+          attempt < maxAttempts &&
+          isPassedOver(state, selection)
+        ) {
+          continue;
+        }
         if (selected.depth > 0) deepen(state, selected.depth);
         const value = drawParts(selection, selectionOf, state, (schema) =>
           run(compiler.plan(schema, state), state, key, NO_EMPTY),
@@ -108,9 +113,11 @@ function createDraw(options: readonly AnySchema[], compiler: Compiler) {
         return value;
       } catch (error) {
         recover(error, state, blamed, { path, depth, nesting });
+        last = error;
         if (!another) break;
       }
     }
+    if (required) throw last;
     return FAILED;
   };
 }
@@ -183,12 +190,12 @@ function exclude(one: AnySchema, other: AnySchema): boolean {
   const { head } = layoutOf(one);
   const { head: against } = layoutOf(other);
   if (OBJECTS.has(head.type) && OBJECTS.has(against.type)) {
+    const shared = new Set(entryNames(against));
     return entryNames(head).some((name) => {
+      if (!shared.has(name)) return false;
       const mine = head.entries[name];
       const its = against.entries[name];
-      return (
-        its && !isOmittable(mine) && !isOmittable(its) && exclude(mine, its)
-      );
+      return !isOmittable(mine) && !isOmittable(its) && exclude(mine, its);
     });
   }
   if (PLAIN.has(head.type)) {
@@ -311,27 +318,27 @@ function combineObjects(heads: readonly AnySchema[]): AnySchema | null {
       meet(records.map(({ value }) => value)),
     );
   }
-  const entries: Record<string, AnySchema> = {};
+  // Any name may be one of an entry, those of Object.prototype included.
+  const entries: Record<string, AnySchema> = Object.create(null);
+  const names = objects.map((object) => new Set(entryNames(object)));
   for (const name of new Set(objects.flatMap(entryNames))) {
-    const sides: AnySchema[] = records.map(({ value }) => value);
-    let refused = false;
-    for (const { type, entries: declared, rest } of objects) {
-      if (name in declared) sides.push(declared[name]);
-      else if (type === "strict_object") refused = true;
-      else if (type === "object_with_rest") sides.push(rest);
+    const declaring = objects.filter((_, index) => names[index]!.has(name));
+    const others = objects.filter((object) => !declaring.includes(object));
+    const declared = declaring.map((object) => object.entries[name]);
+    // Only those that declare it can miss it.
+    const omittable = declared.every(isOmittable);
+    if (others.some(({ type }) => type === "strict_object")) {
+      if (omittable) continue;
+      return null;
     }
-    if (!refused) entries[name] = meetEntries(sides);
-    // It is left out when the others can do without it.
-    else if (!sides.every(isOmittable)) return null;
+    const met = meet([
+      ...records.map(({ value }) => value),
+      ...others.flatMap(({ rest }) => rest ?? []),
+      ...declared,
+    ]);
+    entries[name] = omittable && !isOmittable(met) ? v.exactOptional(met) : met;
   }
   return v.object(entries);
-}
-
-/** An entry can be left out when every part accepts to find it missing. */
-function meetEntries(sides: AnySchema[]): AnySchema {
-  const met = meet(sides);
-  if (isOmittable(met) || !sides.every(isOmittable)) return met;
-  return v.exactOptional(met);
 }
 
 function drawParts(

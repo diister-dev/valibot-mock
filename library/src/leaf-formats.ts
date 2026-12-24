@@ -76,7 +76,8 @@ function fitUrl(value: string, parts: Parts, word: string): string {
     if (middle + endsWith === "") return text;
   }
   if (!/:\/\/[^/]+\//.test(text)) text += "/";
-  return text + middle + word + endsWith;
+  // Parts such as `/api/` bring slashes of their own.
+  return (text + middle + word + endsWith).replace(/([^:/])\/{2,}/g, "$1/");
 }
 
 const EMAIL: Format = {
@@ -448,13 +449,20 @@ export function chronological(
       if (min === first) min = undefined;
       if (max === last) max = undefined;
     }
-    const steps = accepts && year <= 366 ? year : 0;
+    const walked = accepts !== null && year <= 366;
+    // The last window gone through in vain, not to do so at every draw.
+    let [emptyLow, emptyHigh] = [NaN, NaN];
     const writeFrom = (tick: number, low: number, high: number) => {
-      let text = write(tick);
-      for (let i = 1; i <= steps && !accepts!(text); i++) {
-        text = write(low + ((tick - low + i) % (high - low + 1)));
+      if (!walked) return write(tick);
+      if (low === emptyLow && high === emptyHigh) return null;
+      const span = high - low + 1;
+      const steps = Math.min(span, year + 1);
+      for (let i = 0; i < steps; i++) {
+        const text = write(low + ((tick - low + i) % span));
+        if (accepts(text)) return text;
       }
-      return text;
+      if (steps === span) [emptyLow, emptyHigh] = [low, high];
+      return null;
     };
     if (!tickOf || (min !== undefined && max !== undefined)) {
       const low = min ?? first;
@@ -473,4 +481,18 @@ export function chronological(
       },
     };
   });
+}
+
+/**
+ * Dates within the years of the texts `like` draws: a pattern may ask for years
+ * far from the reference date, and knows nothing of the length of months.
+ */
+export function inYearsOf(type: string, like: Draw<string>): Draw<string> {
+  const { last, year, write, tickOf } = SCALES[type]![0]!;
+  return (random, faker, path) => {
+    const text = like(random, faker, path);
+    if (text === null || !tickOf) return text;
+    const start = tickOf(Date.parse(`${text.slice(0, 4)}-01-01T00:00:00Z`));
+    return write(Math.min(last, start + intBetween(random, 0, year - 1)));
+  };
 }

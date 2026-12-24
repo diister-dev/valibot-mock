@@ -40,6 +40,17 @@ export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Longest path that a message quotes whole. */
+const MAX_SHOWN = 200;
+
+/** A path as messages quote it: endless recursion makes endless ones. */
+export function shown(path: string): string {
+  const half = MAX_SHOWN / 2;
+  return path.length > MAX_SHOWN
+    ? `${path.slice(0, half)}…${path.slice(-half)}`
+    : path;
+}
+
 /** The error of a node that has no value, worded the same everywhere. */
 export function cannotGenerate(
   reason: string,
@@ -47,7 +58,7 @@ export function cannotGenerate(
 ): MockGenerationError {
   const { path, schemaType } = details;
   return new MockGenerationError(
-    `Cannot generate a value at "${path}" (schema type "${schemaType}"): ${reason}`,
+    `Cannot generate a value at "${shown(path)}" (schema type "${schemaType}"): ${reason}`,
     details,
   );
 }

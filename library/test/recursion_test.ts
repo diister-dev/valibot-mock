@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import * as v from "valibot";
 import { createMockGenerator, MockGenerationError } from "../mod.ts";
+import { heightOf } from "../src/recursion.ts";
 import { assert, assertEquals, assertThrows } from "./+assert.ts";
 
 type Schema = v.GenericSchema<any>;
@@ -306,4 +307,20 @@ test("a getter that returned nothing is called again later", () => {
   assertThrows(() => generator.generate(), MockGenerationError, "schema");
   target = v.string();
   assertEquals(typeof generator.generate().late, "string");
+});
+
+test("an entry whose default is refused is no way out", () => {
+  const next = v.pipe(
+    v.optional(
+      v.lazy(() => node),
+      "",
+    ),
+    v.check((value) => value !== ""),
+  );
+  const holder = v.object({ next });
+  const node: Schema = v.union([v.string(), holder]);
+  assertEquals(heightOf(holder), 1);
+  for (const value of createMockGenerator(node).generateMany(100)) {
+    assert(v.is(node, value));
+  }
 });

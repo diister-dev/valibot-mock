@@ -247,3 +247,17 @@ export function isPlainObject(value: unknown): value is object {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
+
+/** Defines an own property whatever its name: `__proto__` is a setter. */
+export function assign(target: object, name: string, value: unknown): void {
+  if (name !== "__proto__") {
+    (target as Record<string, unknown>)[name] = value;
+    return;
+  }
+  Object.defineProperty(target, name, {
+    value,
+    configurable: true,
+    enumerable: true,
+    writable: true,
+  });
+}

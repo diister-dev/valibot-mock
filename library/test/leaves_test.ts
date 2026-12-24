@@ -524,6 +524,7 @@ test("formats stay realistic when constraints leave room for it", () => {
     [text(v.url(), v.regex(/^https:\/\//)), RegExp(`^https://${site}/?$`)],
     [text(v.url(), v.startsWith("http://")), RegExp(`^http://${site}$`)],
     [text(v.url(), v.endsWith(".pdf")), RegExp(`^https://${site}/\\w+\\.pdf$`)],
+    [text(v.url(), v.includes("/api/")), RegExp(`^https://${site}/api/\\w+$`)],
     [text(v.url(), v.endsWith(".com")), /^https:\/\/[a-z-]+\.com$/],
     [text(v.domain(), v.endsWith(".fr")), /^[a-z-]+\.fr$/],
     [text(v.email(), v.startsWith("bob")), /^bob\.\w+(\.\w+)?@\w+\.com$/],
@@ -542,6 +543,30 @@ test("a date with a given end stays near the reference date", () => {
   for (const value of drawMany(text(v.isoDate(), v.endsWith("-01")))) {
     assertMatch(String(value), /^202[45]-\d\d-01$/);
   }
+});
+
+test("a date finds the years a pattern asks for, far from now", () => {
+  const born = text(v.isoDate(), v.regex(/^19[5-9]\d-/));
+  const dates = accepted("birth date", born);
+  assert(dates.size > 25, `${dates.size} dates`);
+  for (const value of dates) {
+    // `1973-04-31` matches the format, but is no date.
+    assertEquals(day(`${value}T00:00:00Z`).toISOString().slice(0, 10), value);
+  }
+});
+
+test("a year without any accepted date is gone through once", () => {
+  let checks = 0;
+  const refusing = {
+    ...v.regex(/^19[5-9]\d-/),
+    "~run"(dataset: { value: string; issues?: unknown }) {
+      checks++;
+      if (!dataset.value.startsWith("19")) dataset.issues = [{}];
+      return dataset;
+    },
+  };
+  planOf(text(v.isoDate(), refusing));
+  assert(checks > 0 && checks < 1000, `${checks} checks`);
 });
 
 test("a reference date at the edge of what is written gives valid values", () => {

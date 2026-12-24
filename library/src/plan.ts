@@ -7,7 +7,7 @@
  * accepts, before any transformation, and the output of the whole document is
  * computed by one parse at the root (see generator.ts).
  */
-import { messageOf, MockGenerationError } from "./errors.ts";
+import { messageOf, MockGenerationError, shown } from "./errors.ts";
 import { getFakeGenerator, getFakeHint } from "./fake.ts";
 import type { LeafDefaults } from "./leaves.ts";
 import {
@@ -198,7 +198,7 @@ export function exhausted(plan: Plan, state: State): MockGenerationError {
   const { maxAttempts } = state.options;
   const reason = reasonOf(state.refusal);
   return new MockGenerationError(
-    `Max attempts reached for schema type: ${plan.schema.type} at "${state.path}"` +
+    `Max attempts reached for schema type: ${plan.schema.type} at "${shown(state.path)}"` +
       ` (${maxAttempts} attempts)${reason ? `: ${reason}` : ""}` +
       " ; give the field a fake() or a resolve() hook",
     {
@@ -219,7 +219,7 @@ function askHooks(plan: Plan, state: State): unknown {
       throw hookError(
         plan,
         state,
-        `resolve() returned an invalid value at path "${state.path}"`,
+        `resolve() returned an invalid value at path "${shown(state.path)}"`,
         reasonsOf(state.refusal),
         causeOf(state.refusal),
       );
@@ -247,7 +247,7 @@ function drawFake(
   throw hookError(
     plan,
     state,
-    `fake() returned no valid value in ${maxAttempts} attempts at path "${state.path}"`,
+    `fake() returned no valid value in ${maxAttempts} attempts at path "${shown(state.path)}"`,
     reasonOf(state.refusal),
     causeOf(state.refusal),
   );
@@ -284,7 +284,7 @@ function hookThrew(
   hook: string,
   error: unknown,
 ): MockGenerationError {
-  const what = `${hook} threw at path "${state.path}"`;
+  const what = `${hook} threw at path "${shown(state.path)}"`;
   return hookError(plan, state, what, messageOf(error), error);
 }
 

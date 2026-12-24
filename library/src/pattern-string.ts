@@ -160,6 +160,8 @@ class Planner {
   private readonly analyses: Analysis[];
   private readonly checks: RegExp[];
   private budget = canvas.spent + PLANNING_WORK;
+  /** Whether some matches were left out, so that finding none proves nothing. */
+  private partial = false;
   /** Merged strings that a regex did not match after all. */
   private rejections = 0;
   /** The last of them: some patterns allow few strings, and matching is slow. */
@@ -232,14 +234,18 @@ class Planner {
 
   /** Why no length fits, once none was found. */
   private explain(from: number): StringPlanResult {
-    const { min, max } = this;
+    const { min, max, partial } = this;
     const longer =
       max < LONGEST
         ? this.reachable(0, from, Math.min(LONGEST, 1 << 16))
         : null;
     const shortest = longer?.[0];
     if (shortest === undefined && max < LONGEST) {
-      return { infeasible: "no length satisfies all the constraints" };
+      return {
+        infeasible: partial
+          ? "no length satisfying all the constraints was found"
+          : "no length satisfies all the constraints",
+      };
     }
     if (shortest !== undefined && shortest > max) {
       return this.tooLong("the pattern", shortest);
@@ -256,7 +262,11 @@ class Planner {
         : min === max
           ? `exactly ${min}`
           : `${min} to ${max}`;
-    return { infeasible: `the pattern has no match of ${bounds} characters` };
+    return {
+      infeasible: partial
+        ? `no match of ${bounds} characters was found for the pattern`
+        : `the pattern has no match of ${bounds} characters`,
+    };
   }
 
   /** The longest match, or null when it is unbounded or too long to tell. */
@@ -362,10 +372,10 @@ class Planner {
    */
   private stretch(tried: Layout, limit: number, most: number): Layout | null {
     const apart = this.shortest().reduce((sum, length) => sum + length, 0);
-    const layout = this.compile(
+    const layout = this.recompile(
       Math.min(most, limit + Math.max(STRETCH, apart)),
-      FILL,
     );
+    if (!layout) return null;
     layout.searches = true;
     const all = this.common(layout.patterns, this.min, layout.limit);
     const longer = [...members(all)].filter((n) => !contains(tried.lengths, n));
@@ -409,6 +419,16 @@ class Planner {
     ];
   }
 
+  /** Another layout for a pattern that has one, which may be too much. */
+  private recompile(limit: number): Layout | null {
+    try {
+      return this.compile(limit, FILL);
+    } catch (error) {
+      if (error instanceof UnsupportedPattern) return null;
+      throw error;
+    }
+  }
+
   private compile(limit: number, sides: typeof OPEN | typeof FILL): Layout {
     const chars = new CharTable();
     const nodes = new NodeBuilder(limit);
@@ -435,6 +455,7 @@ class Planner {
       patterns.push(nodes.sequence([free(), text(part), free()]));
     }
     chars.seal();
+    this.partial ||= compiler.partial;
     for (const pattern of patterns) dropIdleLookaheads(pattern, chars);
     return {
       chars,
@@ -568,7 +589,8 @@ class Planner {
       // Drawing has gone on since the plan was made, and must not weigh in.
       this.budget = canvas.spent + PLANNING_WORK;
       this.rejections = 0;
-      const wider = this.compile(Math.max(limit, most), FILL);
+      const wider = this.recompile(Math.max(limit, most));
+      if (!wider) return draw;
       const all = this.common(wider.patterns, this.min, wider.limit);
       wider.lengths = clip(all, longest + 1, most);
       return wider.lengths.length > 0 && this.rehearse(wider)

@@ -407,6 +407,43 @@ test("drawing never throws, even where planning would give up", () => {
   assert(text !== null && text.length >= 500_000);
 });
 
+/** Distinct words of `length` letters, as an alternation. */
+const words = (count: number, length: number) =>
+  Array.from({ length: count }, (_, i) =>
+    i
+      .toString(26)
+      .padStart(length, "0")
+      .replace(/./g, (c) => String.fromCharCode(97 + Number.parseInt(c, 26))),
+  ).join("|");
+
+test("lists of thousands of words are drawn", () => {
+  for (const [count, length] of [
+    [4000, 8],
+    [2000, 16],
+  ] as const) {
+    draws(constraints(regex(`^(?:${words(count, length)})$`)));
+    draws(constraints(regex(words(count, length))));
+  }
+});
+
+test("a pattern too large to be padded is drawn bare", () => {
+  for (const text of draws(constraints(regex(words(15_000, 4))))) {
+    assertEquals(text.length, 4);
+  }
+});
+
+test("a length is not called impossible when some were left out", () => {
+  const exactly = (length: number) =>
+    infeasible(
+      constraints(/^([a-z]+)-\1$/, { minLength: length, maxLength: length }),
+    );
+  assertEquals(
+    exactly(1001),
+    "no match of exactly 1001 characters was found for the pattern",
+  );
+  assertEquals(exactly(6), "the pattern has no match of exactly 6 characters");
+});
+
 test("accented letters are the ones that names have", () => {
   for (const pattern of [
     /^[\p{L} '-]+$/u,

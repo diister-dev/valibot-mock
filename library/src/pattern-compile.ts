@@ -223,6 +223,8 @@ export class Compiler {
    * running the regex on it would be wasted.
    */
   exact = true;
+  /** True once some captured lengths were left out: there may be more matches. */
+  partial = false;
   /** True once a pattern was found free to go on beyond what it describes. */
   unanchored = false;
   /** True once some node repeats the text of a group. */
@@ -291,6 +293,7 @@ export class Compiler {
       );
       if (combinations.length > 2 * MAX_BINDINGS) {
         combinations.length = 2 * MAX_BINDINGS;
+        this.partial = true;
       }
     }
     this.bindingBudget = Math.max(
@@ -338,9 +341,13 @@ export class Compiler {
       }
     }
     if (optional) options.add(-1);
-    for (let next = 0, i = 0; i < count; i++) {
+    for (let next = 0, i = 0; ; i++) {
       const length = clip(lengths, next, this.nodes.limit)[0];
       if (length === undefined) break;
+      if (i === count) {
+        this.partial = true;
+        break;
+      }
       options.add(length);
       next = length + 1;
     }

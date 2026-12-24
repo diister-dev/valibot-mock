@@ -2,6 +2,7 @@
  * What a schema graph says about recursion before anything is drawn: which
  * lazy schemas come back to themselves, and how many of them a value needs.
  */
+import * as v from "valibot";
 import { getFakeGenerator } from "./fake.ts";
 import { collectionBounds } from "./leaves.ts";
 import {
@@ -104,7 +105,7 @@ function examine(
   if (OBJECTS.has(type)) {
     return entryNames(head).every((name) => {
       const entry = head.entries[name];
-      return isOmittable(entry) || fits(entry);
+      return canBeMissing(entry) || fits(entry);
     });
   }
   if (TUPLES.has(type)) {
@@ -175,6 +176,22 @@ export function emptyValuesOf(
   return head.default === undefined && isUnchecked(items)
     ? values
     : values.filter((value) => accepts(schema, value));
+}
+
+/**
+ * Whether an object accepts to find no value for an entry. A default fills in
+ * for it, and has to be valid.
+ */
+export function canBeMissing(entry: AnySchema): boolean {
+  if (!isOmittable(entry) || entry.default === undefined) {
+    return isOmittable(entry);
+  }
+  try {
+    return accepts(entry, v.getDefault(entry));
+  } catch {
+    // The default is a function of the user's.
+    return false;
+  }
 }
 
 /** The empty values a `non_*` wrapper refuses, as mode bits. */

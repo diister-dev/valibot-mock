@@ -11,6 +11,7 @@ import {
   run,
 } from "./plan.ts";
 import {
+  canBeMissing,
   emptyValuesOf,
   heightOf,
   isRecursive,
@@ -36,7 +37,6 @@ import {
   refusedBy,
   type State,
 } from "./state.ts";
-import { accepts } from "./validate.ts";
 
 function lazily<T>(make: () => T): () => T {
   let made: { value: T } | undefined;
@@ -53,11 +53,8 @@ const EMPTY_SHARE: Record<string, number> = {
 export const compileWidening: Compile = (head, items, compiler, schema) => {
   const { type } = head;
   let wrapped: Plan | undefined;
-  const omittable = type !== "nullable" && type !== "undefinedable";
   const usable = lazily(() => emptyValuesOf(schema));
-  const omissible = lazily(
-    () => omittable && (head.default === undefined || suits(schema)),
-  );
+  const omissible = lazily(() => canBeMissing(schema));
   const recursive = lazily(() => heightOf(head.wrapped) > 0);
   const share = EMPTY_SHARE[type] ?? 0.5;
   return {
@@ -103,16 +100,6 @@ function drawEmpty(
     omissible()
     ? ABSENT
     : value;
-}
-
-/** Whether the default of an absent entry is valid. */
-function suits(schema: AnySchema): boolean {
-  try {
-    return accepts(schema, v.getDefault(schema));
-  } catch {
-    // The default is a function of the user's.
-    return false;
-  }
 }
 
 /**
@@ -203,6 +190,7 @@ export const compileChoice: Compile = (head, items, compiler) => {
         const value = attempt(plan, state, key, inner);
         if (value !== FAILED) return value;
       }
+      let cause: unknown;
       let left = eligibleOptions(options, state, inner);
       const promising = left.filter(
         (option) => !isPassedOver(state, planOf(option, state)),
@@ -212,6 +200,7 @@ export const compileChoice: Compile = (head, items, compiler) => {
         const option = pickOne(left, state);
         const value = attempt(planOf(option, state), state, key, inner);
         if (value !== FAILED) return value;
+        cause = state.lastFailure;
         left = left.filter((other) => other !== option);
       }
       throw failure(
@@ -220,7 +209,7 @@ export const compileChoice: Compile = (head, items, compiler) => {
         options.length === 0
           ? "it has no option"
           : `none of its ${options.length} options could be drawn`,
-        state.lastFailure,
+        cause,
       );
     },
   };

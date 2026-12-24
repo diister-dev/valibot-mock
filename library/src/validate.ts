@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { messageOf } from "./errors.ts";
 import { HOLDS_OBJECTS, isIdentity } from "./identity.ts";
 import { type AnySchema, layoutOf, reaches } from "./schema.ts";
-import { isPlainObject, type State } from "./state.ts";
+import { assign, type State } from "./state.ts";
 
 /**
  * Whether the schema accepts a value. The output, or the refusal, is left in
@@ -36,18 +36,53 @@ function mayHoldDates(schema: AnySchema): boolean {
   return holds(schema) || reaches(schema, holds);
 }
 
-/** The same value with dates of its own. Instances of classes are shared. */
-function copyDates(value: unknown): unknown {
-  if (value instanceof Date) return new Date(value);
-  if (Array.isArray(value)) return value.map(copyDates);
-  if (value instanceof Set) return new Set([...value].map(copyDates));
-  if (value instanceof Map) {
-    return new Map([...value].map(copyDates) as [unknown, unknown][]);
+/**
+ * The same value with dates of its own, plain containers included. Instances
+ * of other classes, those that extend `Date` too, are shared: nothing tells
+ * how to copy them. `copies` holds those made: a hook's value may be cyclic.
+ */
+function copyDates(
+  value: unknown,
+  copies = new Map<unknown, unknown>(),
+): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  if (copies.has(value)) return copies.get(value);
+  const keep = <T>(made: T): T => {
+    copies.set(value, made);
+    return made;
+  };
+  const copy = (one: unknown) => copyDates(one, copies);
+  switch (Object.getPrototypeOf(value)) {
+    case Date.prototype:
+      return keep(new Date(value as Date));
+    case Array.prototype: {
+      const items = keep<unknown[]>([]);
+      for (const item of value as unknown[]) items.push(copy(item));
+      return items;
+    }
+    case Set.prototype: {
+      const set = keep(new Set());
+      for (const item of value as Set<unknown>) set.add(copy(item));
+      return set;
+    }
+    case Map.prototype: {
+      const map = keep(new Map());
+      for (const [key, one] of value as Map<unknown, unknown>) {
+        map.set(copy(key), copy(one));
+      }
+      return map;
+    }
+    case Object.prototype:
+    case null: {
+      const object = keep({});
+      for (const [key, one] of Object.entries(value)) {
+        assign(object, key, copy(one));
+      }
+      return object;
+    }
+    default:
+      return value;
   }
-  if (!isPlainObject(value)) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(copyDates) as [string, unknown][],
-  );
 }
 
 /** Parses `input`, which stands for `value`. */
