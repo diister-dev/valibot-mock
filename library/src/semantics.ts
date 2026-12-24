@@ -9,7 +9,7 @@
 import type { Faker } from "@faker-js/faker";
 import * as fast from "./fast-values.ts";
 import type { Limits } from "./leaf-number.ts";
-import { isFlag, keyOf, readKey, wordsOf } from "./semantic-names.ts";
+import { isFlag, keyOf, type Naming, wordsOf } from "./semantic-names.ts";
 import {
   drawNumber,
   drawTime,
@@ -277,18 +277,38 @@ function express(
 
 /** An entry, as the values below it are told of it. */
 export interface Key {
-  /** As `keysOf` gives it. */
   readonly name: string;
   readonly meaning: Meaning | null;
   /** Whether the caller decided of the meaning. */
   readonly isCustom: boolean;
+  /** What follows from the fields next to it, preferred to the meaning. */
+  readonly linked: Meaning | null;
 }
 
-/** That of what no entry holds, and of all when names say nothing. */
-export const NO_KEY: Key = { name: "", meaning: null, isCustom: false };
+const createKey = (name: string): Key => ({
+  name,
+  meaning: null,
+  isCustom: false,
+  linked: null,
+});
 
-/** The key of an entry by its name: see `keysOf`. */
-export type SemanticTable = (name: string) => Key;
+/** That of what no entry holds. */
+export const NO_KEY = createKey("");
+/**
+ * Names say nothing, here and below: the caller does without them, or a check
+ * refuses what they suggest however often it is drawn.
+ */
+export const UNNAMED = createKey("");
+
+/**
+ * The key without what the entries next to it tell: that is for one value, and
+ * the items of an array would all be the same.
+ */
+export function unlinked(key: Key): Key {
+  return key.linked === null ? key : { ...key, linked: null };
+}
+
+export type SemanticTable = (naming: Naming) => Key;
 
 type Custom = ReadonlyMap<string, SemanticGenerator<SemanticValue> | undefined>;
 
@@ -324,12 +344,13 @@ const MAX_KEPT = 4096;
 
 function createTable(custom: Custom): SemanticTable {
   const known = new Map<string, Key>();
-  return (name) => {
-    let key = known.get(name);
+  return (naming) => {
+    const id = `${naming.known}:${naming.name}`;
+    let key = known.get(id);
     if (key === undefined) {
-      key = { name, ...findMeaning(name, custom) };
+      key = findKey(naming, custom);
       if (known.size >= MAX_KEPT) known.clear();
-      known.set(name, key);
+      known.set(id, key);
     }
     return key;
   };
@@ -339,19 +360,19 @@ function createTable(custom: Custom): SemanticTable {
  * The caller's generator for this very name, or else for the built-in key the
  * name comes down to: one given for `email` serves `customerEmail` too.
  */
-function findMeaning(key: string, custom: Custom): Omit<Key, "name"> {
+function findKey({ name, known }: Naming, custom: Custom): Key {
   const senses = (vocabulary ??= readVocabulary());
-  const [name, given] = readKey(key);
   const words = wordsOf(name);
-  const found = given ?? keyOf(words, (one) => senses.has(one)) ?? "";
+  const found = known ?? keyOf(words, (one) => senses.has(one)) ?? "";
   const sense = senses.get(found);
   const builtIn = sense === undefined ? null : express(sense, words);
   const own = [normalizeSemanticKey(name), found].find((one) =>
     custom.has(one),
   );
-  if (own === undefined) return { meaning: builtIn, isCustom: false };
+  if (own === undefined) return { ...createKey(name), meaning: builtIn };
   const generator = custom.get(own);
   return {
+    ...createKey(name),
     meaning: generator === undefined ? null : preferring(generator, builtIn),
     isCustom: true,
   };

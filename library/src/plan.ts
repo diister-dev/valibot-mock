@@ -20,7 +20,7 @@ import {
   type PipeItem,
   unwrap,
 } from "./schema.ts";
-import type { Key } from "./semantics.ts";
+import { type Key, UNNAMED, unlinked } from "./semantics.ts";
 import {
   ABSENT,
   defect,
@@ -176,17 +176,19 @@ function drawChecked(
   mode: number,
 ): unknown {
   const { maxAttempts } = state.options;
-  const named = namedDraws(state);
+  const again = unlinked(key);
   if (state.nesting++ === 0) state.refusals = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt === MAX_TRUSTED && !isScalar(layoutOf(plan.schema).head)) {
       state.memory.distrust = true;
     }
     // What the draw throws is not retried: the node below did already.
-    const value =
-      attempt < named
-        ? plan.draw(state, key, mode)
-        : ignoringNames(state, () => plan.draw(state, key, mode));
+    const under = attempt === 0 ? key : again;
+    const value = plan.draw(
+      state,
+      attempt < maxAttempts / 2 ? under : UNNAMED,
+      mode,
+    );
     // An entry left out is not parsed by its object either.
     if (value === ABSENT || isValid(plan, state, value)) {
       if (state.memory.refused.size > 0) state.memory.refused.delete(plan);
@@ -200,25 +202,6 @@ function drawChecked(
     }
   }
   throw exhausted(plan, state);
-}
-
-/** Refused draws of a value before names are ignored. */
-export function namedDraws({ options }: State): number {
-  return Math.ceil(options.maxAttempts / 2);
-}
-
-/**
- * Draws without what names suggest, which a check may refuse however often it
- * is drawn: `pipe(number(), check((age) => age > 100))`.
- */
-export function ignoringNames<T>(state: State, draw: () => T): T {
-  const { unnamed } = state;
-  state.unnamed = true;
-  try {
-    return draw();
-  } finally {
-    state.unnamed = unnamed;
-  }
 }
 
 export function exhausted(plan: Plan, state: State): MockGenerationError {

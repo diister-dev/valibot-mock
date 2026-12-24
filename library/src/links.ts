@@ -15,8 +15,8 @@ import {
   type PipeItem,
   WIDENING,
 } from "./schema.ts";
-import type { Key } from "./semantics.ts";
-import { isPlainObject, type Link, type State } from "./state.ts";
+import { type Key, UNNAMED, unlinked } from "./semantics.ts";
+import { isPlainObject, type State } from "./state.ts";
 import { accepts } from "./validate.ts";
 
 /** The part of valibot's issues that is read here. */
@@ -118,8 +118,6 @@ export interface Field {
   /** What it is drawn with: see plan.ts. */
   key: Key;
   mode: number;
-  /** What it follows from in the holder, which may have changed since. */
-  link: Link | null;
   /** The fields of the holder that follow from it. */
   followers: () => Field[];
 }
@@ -213,16 +211,15 @@ function fieldsAt(
   if (name === undefined) return [];
   if (Array.isArray(value)) lists.set(value, parent.path);
   const holder = value as Field["holder"];
-  const { semantics } = state.options;
   return headsOf(schema, value).flatMap((head) => {
     const { names, modes, keysUnder, relations } = shapeOf(head);
-    const keys = keysUnder(parent.key, semantics);
+    const keys = keysUnder(parent.key, state.options.semantics);
+    const linked = parent.key === UNNAMED ? null : relations;
     const wanted =
       name !== EVERY ? [name] : [...new Set([...names, ...Object.keys(value)])];
     const fieldOf = (one: string, child: AnySchema): Field => {
       const index = names.indexOf(one);
-      const key = keys[index] ?? parent.key;
-      const isLinked = relations !== null && semantics !== null && index >= 0;
+      const own = keys[index];
       return {
         holder,
         name: one,
@@ -230,15 +227,16 @@ function fieldsAt(
         path: parent.path === "" ? one : `${parent.path}.${one}`,
         within: parent.path,
         pattern: `${parent.pattern}.${Array.isArray(value) ? EVERY : one}`,
-        key,
+        // What it follows from is read when it is drawn: it may change.
+        key:
+          own === undefined
+            ? unlinked(parent.key)
+            : (linked?.link(index, own, holder) ?? own),
         mode: modes[index] ?? 0,
-        link: isLinked ? relations.link(index, key, holder) : null,
         followers: () =>
-          isLinked
-            ? relations
-                .followersOf(one)
-                .map((name) => fieldOf(name, head.entries[name]))
-            : [],
+          (linked?.followersOf(one) ?? []).map((name) =>
+            fieldOf(name, head.entries[name]),
+          ),
       };
     };
     return wanted.flatMap((one) => {

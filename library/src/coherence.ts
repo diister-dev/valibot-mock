@@ -10,16 +10,16 @@ import type { Faker } from "@faker-js/faker";
 import * as fast from "./fast-values.ts";
 import { intBetween, randomOf } from "./random.ts";
 import { type AnySchema, entryNames, factsOf, isOmittable } from "./schema.ts";
-import { joinedOf, keysOf, wordsOf } from "./semantic-names.ts";
+import { joinedOf, type Naming, namingsOf, wordsOf } from "./semantic-names.ts";
 import { DAY, toKind } from "./semantic-ranges.ts";
 import {
   type Key,
   type Meaning,
-  NO_KEY,
   type SemanticTable,
   slugOf,
+  UNNAMED,
 } from "./semantics.ts";
-import { type Link, MAY_OMIT } from "./state.ts";
+import { MAY_OMIT } from "./state.ts";
 
 /**
  * The value of a field given those of its sources, or `undefined` when they
@@ -331,15 +331,8 @@ export interface Relations {
   readonly isDeclared: boolean;
   /** Names of the entries that follow from one. */
   followersOf(name: string): readonly string[];
-  /**
-   * What an entry has to be given the fields drawn before it, or `null` when
-   * nothing links it to them.
-   */
-  link(
-    index: number,
-    key: Key,
-    drawn: Readonly<Record<string, unknown>>,
-  ): Link | null;
+  /** The key of an entry, linked to the fields drawn before it. */
+  link(index: number, key: Key, drawn: Readonly<Record<string, unknown>>): Key;
 }
 
 /** Relations between entries of these names, `null` when there are none. */
@@ -367,10 +360,9 @@ function relate(entries: readonly string[]): Relations | null {
       entries.filter((_, index) => links[index]?.sources.includes(name)),
     link(index, key, drawn) {
       const link = links[index]!;
-      const name = entries[index]!;
       // The caller said what such a field holds.
-      if (link === null || key.isCustom) return null;
-      const meaning: Meaning = (faker, kind) => {
+      if (link === null || key.isCustom) return key;
+      const linked: Meaning = (faker, kind) => {
         const value = link.derive(
           link.sources.map((source) => drawn[source]),
           faker,
@@ -383,9 +375,9 @@ function relate(entries: readonly string[]): Relations | null {
         }
         return value === undefined
           ? undefined
-          : toKind(value, kind, wordsOf(name));
+          : toKind(value, kind, wordsOf(key.name));
       };
-      return { key, meaning };
+      return { ...key, linked };
     },
   };
 }
@@ -395,8 +387,8 @@ export interface Shape {
   readonly names: readonly string[];
   /** The mode each is drawn in: see state.ts. */
   readonly modes: readonly number[];
-  /** What each is drawn under, given the key of the entry around them. */
-  keysUnder(around: Key, semantics: SemanticTable | null): readonly Key[];
+  /** What each is drawn under, given the key of what holds them. */
+  keysUnder(holder: Key, semantics: SemanticTable | null): readonly Key[];
   readonly relations: Relations | null;
 }
 
@@ -421,14 +413,16 @@ function readShape(head: AnySchema): Shape {
 }
 
 function findKeys(names: readonly string[]): Shape["keysUnder"] {
-  const namesUnder = keysOf(names);
-  let known: readonly string[] | undefined;
-  let table: SemanticTable | null | undefined;
+  const namingsUnder = namingsOf(names);
+  const unnamed = names.map(() => UNNAMED);
+  let known: readonly Naming[] | undefined;
+  let table: SemanticTable | undefined;
   let keys: readonly Key[] = [];
-  return (around, semantics) => {
-    const found = namesUnder(around.name);
+  return (holder, semantics) => {
+    if (semantics === null || holder === UNNAMED) return unnamed;
+    const found = namingsUnder(holder.name);
     if (found !== known || semantics !== table) {
-      keys = found.map(semantics ?? (() => NO_KEY));
+      keys = found.map(semantics);
       known = found;
       table = semantics;
     }

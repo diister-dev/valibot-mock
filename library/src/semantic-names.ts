@@ -238,53 +238,50 @@ const BY_ENTRIES: ReadonlyMap<string, readonly Hint[]> = new Map([
   ["cardlast4", DIGITS],
 ]);
 
-/** Between a name and the known key found for it. */
-const MEANS = "\u0000";
-
-export function readKey(key: string): [name: string, known: string | null] {
-  const at = key.indexOf(MEANS);
-  return at < 0 ? [key, null] : [key.slice(0, at), key.slice(at + 1)];
+/** The name of an entry, where it stands. */
+export interface Naming {
+  readonly name: string;
+  /**
+   * The known key it comes down to when that depends on what is around it;
+   * `""`: none.
+   */
+  readonly known: string | null;
 }
 
-/**
- * The keys the entries of an object are drawn under, given the key of the
- * entry around it: their names, along with what they mean when that depends
- * on where they are.
- */
-export function keysOf(
+/** How the entries of an object are named, given the name of what holds it. */
+export function namingsOf(
   names: readonly string[],
-): (around: string) => readonly string[] {
+): (around: string) => readonly Naming[] {
   const joined = names.map(joinedOf);
   const near = new Set(joined);
-  let isOpen = false;
-  const keys = names.map((name, index) => {
-    const isBare = isName(joined[index]!);
+  const namings = names.map((name, index): Naming => {
     const plain = /\d/.test(name)
       ? name.toLowerCase().replace(/[^a-z\d]/g, "")
       : joined[index]!;
     const found = BY_ENTRIES.get(plain)?.find((one) => meets(one, near));
-    if (found !== undefined) return name + MEANS + found.key;
-    isOpen ||= isBare;
-    return name;
+    if (found !== undefined) return { name, known: found.key };
+    return { name, known: null };
   });
-  if (!isOpen) return () => keys;
+  const isOpen = ({ name, known }: Naming) =>
+    known === null && isName(joinedOf(name));
+  if (!namings.some(isOpen)) return () => namings;
   const contact = NAME_BY_CONTACT.find((one) => meets(one, near))?.key;
   // An object is nearly always found under the same key.
-  let last: { around: string; keys: readonly string[] } | undefined;
+  let last: { around: string; namings: readonly Naming[] } | undefined;
   return (around) => {
     if (last?.around !== around) {
-      const bearer = bearerOf(wordsOf(readKey(around)[0]).at(-1)) ?? contact;
+      const bearer = bearerOf(wordsOf(around).at(-1)) ?? contact;
       last = {
         around,
-        keys:
+        namings:
           bearer === undefined
-            ? keys
-            : keys.map((key) =>
-                isName(joinedOf(key)) ? key + MEANS + bearer : key,
+            ? namings
+            : namings.map((one) =>
+                isOpen(one) ? { ...one, known: bearer } : one,
               ),
       };
     }
-    return last.keys;
+    return last.namings;
   };
 }
 

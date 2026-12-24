@@ -35,7 +35,7 @@ import {
   type PipeItem,
   PLAIN,
 } from "./schema.ts";
-import { type Meaning, NO_KEY } from "./semantics.ts";
+import { UNNAMED } from "./semantics.ts";
 import {
   createMemory,
   createState,
@@ -127,15 +127,8 @@ function createScalar(
   return {
     proven: leaf.proven,
     draw: (state, key) => {
-      const meaning = state.unnamed ? null : key.meaning;
-      let linked: Meaning | null = null;
-      if (state.link !== null && state.link.key === key) {
-        if (!state.unnamed) linked = state.link.meaning;
-        // For one value: the items of an array would all be the same.
-        state.link = null;
-      }
       try {
-        return leaf.draw(state.faker, state.path, meaning, linked);
+        return leaf.draw(state.faker, state.path, key.meaning, key.linked);
       } catch (error) {
         const failed = error as MockGenerationError;
         // Something broke: that is not the same as having no value.
@@ -176,7 +169,7 @@ function createCompiler(sizes: Omit<Defaults, "compileNested">): Compiler {
       compileNested: (schema) => (faker, path) => {
         const state = createState(NESTED_OPTIONS, faker, createMemory());
         state.path = path;
-        return run(plan(schema, state), state, NO_KEY, 0);
+        return run(plan(schema, state), state, UNNAMED, 0);
       },
     },
     bare: new Map(),

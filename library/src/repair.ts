@@ -18,18 +18,10 @@ import {
   sourcesOf,
   watch,
 } from "./links.ts";
-import {
-  attempt,
-  FAILED,
-  ignoringNames,
-  isValid,
-  MAX_REFUSALS,
-  namedDraws,
-  type Plan,
-} from "./plan.ts";
+import { attempt, FAILED, isValid, MAX_REFUSALS, type Plan } from "./plan.ts";
 import { canBeMissing, emptyValuesOf } from "./recursion.ts";
 import { WIDENING } from "./schema.ts";
-import type { Key } from "./semantics.ts";
+import { type Key, UNNAMED } from "./semantics.ts";
 import { ABSENT, assign, NO_EMPTY, type State } from "./state.ts";
 import { copyDates } from "./validate.ts";
 
@@ -81,7 +73,8 @@ export function repair(
   const first = Math.min(isPatient ? PATIENCE : 1, state.options.maxAttempts);
   const last = first + (record.vain < MAX_VAIN ? MAX_REPAIRS : 1);
   const isUsual = drawn >= first && drawn < last;
-  if (!isUsual && drawn !== namedDraws(state)) return false;
+  if (!isUsual && drawn !== Math.ceil(state.options.maxAttempts / 2))
+    return false;
   const { path, refusal } = state;
   const redraws = {
     named: isPatient || !isUsual ? REDRAWS : 1,
@@ -248,10 +241,7 @@ function createTools(
       state.path = field.path;
       const plan = compiler.plan(field.schema, state);
       const mode = filled ? NO_EMPTY : field.mode;
-      state.link = field.link;
-      const draw = () => attempt(plan, state, field.key, mode);
-      const value = named ? draw() : ignoringNames(state, draw);
-      state.link = null;
+      const value = attempt(plan, state, named ? field.key : UNNAMED, mode);
       if (value === FAILED) return false;
       set(field, value);
       return true;

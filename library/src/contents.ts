@@ -7,7 +7,7 @@
  */
 import { type AnySchema, isAltering, type PipeItem } from "./schema.ts";
 import { isIdentity } from "./identity.ts";
-import { ignoringNames } from "./plan.ts";
+import { type Key, UNNAMED } from "./semantics.ts";
 import { failure, type State } from "./state.ts";
 
 type Predicate = (item: unknown, index: number, array: unknown[]) => unknown;
@@ -55,7 +55,8 @@ export function fillContents(
   result: unknown[],
   length: number,
   state: State,
-  draw: (index: number) => unknown,
+  key: Key,
+  draw: (index: number, key: Key) => unknown,
 ): void {
   const suits = (item: unknown, index: number) => {
     result[index] = item;
@@ -66,7 +67,7 @@ export function fillContents(
     return suited;
   };
   for (let index = 0; index < length; index++) {
-    drawUntil(state, () => suits(draw(index), index));
+    drawUntil(state, key, (under) => suits(draw(index, under), index));
   }
   // Placed at distinct positions, so that one does not undo another.
   const offset = Math.floor(state.random() * length);
@@ -78,19 +79,18 @@ export function fillContents(
   for (const predicate of requires) {
     if (result.some((item, i) => holds(predicate, item, i, result))) continue;
     const index = position();
-    drawUntil(state, () => {
-      result[index] = draw(index);
+    drawUntil(state, key, (under) => {
+      result[index] = draw(index, under);
       return holds(predicate, result[index], index, result);
     });
   }
 }
 
-function drawUntil(state: State, draw: () => boolean): void {
+function drawUntil(state: State, key: Key, draw: (key: Key) => boolean): void {
   const { maxAttempts } = state.options;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     // The predicate may refuse whatever the name of the array suggests.
-    const isNamed = attempt < maxAttempts / 2;
-    if (isNamed ? draw() : ignoringNames(state, draw)) return;
+    if (draw(attempt < maxAttempts / 2 ? key : UNNAMED)) return;
   }
   throw failure(state, "array", "no item satisfies the checks of the array");
 }

@@ -8,7 +8,6 @@ import {
   type Compile,
   type Compiler,
   FAILED,
-  ignoringNames,
   type Plan,
   run,
 } from "./plan.ts";
@@ -22,7 +21,7 @@ import {
   layoutOf,
   type PipeItem,
 } from "./schema.ts";
-import type { Key } from "./semantics.ts";
+import { type Key, UNNAMED, unlinked } from "./semantics.ts";
 import {
   ABSENT,
   assign,
@@ -86,25 +85,23 @@ export const compileObject: Compile = (head, items, compiler) => {
     draw: (state, key) => {
       let result: Record<string, unknown> = {};
       const { path } = state;
-      const { semantics } = state.options;
       const prefix = below(path);
-      const keys = keysUnder(key, semantics);
-      const linked = semantics === null ? null : relations;
+      const keys = keysUnder(key, state.options.semantics);
+      const linked = key === UNNAMED ? null : relations;
       for (let i = 0; i < entries.length; i++) {
         const index = linked === null ? i : linked.order[i]!;
         const entry = entries[index]!;
         state.path = prefix + entry.name;
         const plan = (entry.plan ??= compiler.plan(entry.schema, state));
-        const under = keys[index]!;
-        if (linked !== null) state.link = linked.link(index, under, result);
+        const own = keys[index]!;
+        const under = linked === null ? own : linked.link(index, own, result);
         const value = run(plan, state, under, entry.mode);
         if (value !== ABSENT) assign(result, entry.name, value);
       }
-      if (linked !== null) {
-        state.link = null;
-        if (!linked.isDeclared) result = inOrder(result, entries);
+      if (linked !== null && !linked.isDeclared) {
+        result = inOrder(result, entries);
       }
-      if (drawRest !== null) drawRest(result, state, key, prefix);
+      if (drawRest !== null) drawRest(result, state, unlinked(key), prefix);
       state.path = path;
       return result;
     },
@@ -213,18 +210,19 @@ export const compileArray: Compile = (head, items, compiler) => {
       if (length === 0) return result;
       const { path, depth, nesting } = state;
       const prefix = below(path);
+      const under = unlinked(key);
       const plan = (item ??= compiler.plan(head.item, state));
       if (min === 0 && isPassedOver(state, plan)) return result;
       try {
         if (contents !== null) {
-          fillContents(contents, result, length, state, (index) => {
+          fillContents(contents, result, length, state, under, (index, key) => {
             state.path = prefix + index;
             return run(plan, state, key, 0);
           });
         } else {
           for (let i = 0; i < length; i++) {
             state.path = prefix + i;
-            result.push(run(plan, state, key, 0));
+            result.push(run(plan, state, under, 0));
           }
         }
       } catch (error) {
@@ -258,11 +256,12 @@ export const compileTuple: Compile = (head, items, compiler) => {
     draw: (state, key) => {
       const { path } = state;
       const prefix = below(path);
+      const under = unlinked(key);
       const result: unknown[] = [];
       for (let i = 0; i < count; i++) {
         state.path = prefix + i;
         const plan = (plans[i] ??= compiler.plan(head.items[i], state));
-        result.push(run(plan, state, key, 0));
+        result.push(run(plan, state, under, 0));
       }
       if (hasRest) {
         rest ??= compiler.plan(head.rest, state);
@@ -270,7 +269,7 @@ export const compileTuple: Compile = (head, items, compiler) => {
         for (let i = count; i < length; i++) {
           state.path = prefix + i;
           const optional = i - count >= restBounds.min;
-          const value = (optional ? attempt : run)(rest, state, key, 0);
+          const value = (optional ? attempt : run)(rest, state, under, 0);
           if (value === FAILED) break;
           result.push(value);
         }
@@ -373,6 +372,7 @@ function compileCollection<T>(
       if (size === 0) return target;
       const { path, depth, nesting } = state;
       const prefix = below(path);
+      const under = unlinked(key);
       const members = (memberPlan ??= compiler.plan(member, state));
       const values =
         value === null ? null : (valuePlan ??= compiler.plan(value, state));
@@ -398,16 +398,16 @@ function compileCollection<T>(
           () => {
             current = members;
             state.path = values === null ? prefix + count(target) : path;
-            const draw = () => run(members, state, key, 0);
             // There are only so many countries.
-            return ++draws > MAX_NAMED ? ignoringNames(state, draw) : draw();
+            const isUsedUp = ++draws > MAX_NAMED;
+            return run(members, state, isUsedUp ? UNNAMED : under, 0);
           },
           (one) => {
             let drawn: unknown;
             if (values !== null) {
               current = values;
               state.path = prefix + segment(target, one);
-              drawn = run(values, state, key, 0);
+              drawn = run(values, state, under, 0);
             }
             add(target, one, drawn);
             draws = 0;
