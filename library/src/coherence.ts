@@ -12,8 +12,14 @@ import { intBetween, randomOf } from "./random.ts";
 import { type AnySchema, entryNames, factsOf, isOmittable } from "./schema.ts";
 import { joinedOf, keysOf, wordsOf } from "./semantic-names.ts";
 import { DAY, toKind } from "./semantic-ranges.ts";
-import { type Meaning, type SemanticTable, slugOf } from "./semantics.ts";
-import { MAY_OMIT } from "./state.ts";
+import {
+  type Key,
+  type Meaning,
+  NO_KEY,
+  type SemanticTable,
+  slugOf,
+} from "./semantics.ts";
+import { type Link, MAY_OMIT } from "./state.ts";
 
 /**
  * The value of a field given those of its sources, or `undefined` when they
@@ -248,7 +254,7 @@ const PAIRS: ReadonlyMap<string, readonly string[]> = new Map([
 /** Words that change nothing to whose name or address it is. */
 const TRANSPARENT = new Set(["work", "personal", "professional", "pro"]);
 
-interface Link {
+interface Dependence {
   /** Names of the entries it follows from. */
   sources: readonly string[];
   derive: Derive;
@@ -282,7 +288,7 @@ function readRules(): Map<string, Reading[]> {
 /** Entry names by their words, joined. */
 type Names = ReadonlyMap<string, string>;
 
-function findLink(name: string, names: Names): Link | null {
+function findLink(name: string, names: Names): Dependence | null {
   const words = wordsOf(name);
   const rules = (readings ??= readRules());
   for (let from = 0; from < words.length; from++) {
@@ -325,12 +331,11 @@ export interface Relations {
    * What an entry has to be given the fields drawn before it, or `null` when
    * nothing links it to them.
    */
-  suggest(
+  link(
     index: number,
-    key: string,
+    key: Key,
     drawn: Readonly<Record<string, unknown>>,
-    semantics: SemanticTable,
-  ): Meaning | null;
+  ): Link | null;
 }
 
 /** Relations between entries of these names, `null` when there are none. */
@@ -354,17 +359,16 @@ function relate(entries: readonly string[]): Relations | null {
   return {
     order,
     isDeclared: order.every((index, at) => index === at),
-    suggest(index, key, drawn, semantics) {
+    link(index, key, drawn) {
       const link = links[index]!;
       const name = entries[index]!;
       // The caller said what such a field holds.
-      if (link === null || semantics.isCustom(key)) return null;
-      const usual = semantics.get(key);
-      return (faker, kind) => {
+      if (link === null || key.isCustom) return null;
+      const meaning: Meaning = (faker, kind) => {
         const value = link.derive(
           link.sources.map((source) => drawn[source]),
           faker,
-          () => usual?.(faker, kind),
+          () => key.meaning?.(faker, kind),
         );
         if (typeof value === "string") {
           return kind === "string" || kind === "constrained"
@@ -375,6 +379,7 @@ function relate(entries: readonly string[]): Relations | null {
           ? undefined
           : toKind(value, kind, wordsOf(name));
       };
+      return { key, meaning };
     },
   };
 }
@@ -384,7 +389,8 @@ export interface Shape {
   readonly names: readonly string[];
   /** The mode each is drawn in: see state.ts. */
   readonly modes: readonly number[];
-  readonly keysUnder: ReturnType<typeof keysOf>;
+  /** What each is drawn under, given the key of the entry around them. */
+  keysUnder(around: Key, semantics: SemanticTable | null): readonly Key[];
   readonly relations: Relations | null;
 }
 
@@ -403,7 +409,23 @@ function readShape(head: AnySchema): Shape {
         ? MAY_OMIT
         : 0,
     ),
-    keysUnder: keysOf(names),
+    keysUnder: findKeys(names),
     relations: relate(names),
+  };
+}
+
+function findKeys(names: readonly string[]): Shape["keysUnder"] {
+  const namesUnder = keysOf(names);
+  let known: readonly string[] | undefined;
+  let table: SemanticTable | null | undefined;
+  let keys: readonly Key[] = [];
+  return (around, semantics) => {
+    const found = namesUnder(around.name);
+    if (found !== known || semantics !== table) {
+      keys = found.map(semantics ?? (() => NO_KEY));
+      known = found;
+      table = semantics;
+    }
+    return keys;
   };
 }

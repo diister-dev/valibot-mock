@@ -26,6 +26,7 @@ import {
   TUPLES,
   WIDENING,
 } from "./schema.ts";
+import type { Key } from "./semantics.ts";
 import {
   deepen,
   EMPTY_VALUES,
@@ -84,7 +85,7 @@ interface Selection {
 function createDraw(options: readonly AnySchema[], compiler: Compiler) {
   const excludes = remember(exclude);
   const selectionOf = createStore(excludes);
-  return (state: State, key: string, required: boolean): unknown => {
+  return (state: State, key: Key, required: boolean): unknown => {
     const { path, depth, nesting } = state;
     const { maxAttempts } = state.options;
     let last: unknown;

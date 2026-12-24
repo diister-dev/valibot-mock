@@ -21,6 +21,7 @@ import {
 import { attempt, FAILED, isValid, MAX_REFUSALS, type Plan } from "./plan.ts";
 import { canBeMissing, emptyValuesOf } from "./recursion.ts";
 import { WIDENING } from "./schema.ts";
+import type { Key } from "./semantics.ts";
 import { ABSENT, assign, NO_EMPTY, type State } from "./state.ts";
 import { copyDates } from "./validate.ts";
 
@@ -54,7 +55,7 @@ export interface Refused {
 export function repair(
   plan: Plan,
   state: State,
-  key: string,
+  key: Key,
   value: unknown,
   drawn: number,
 ): boolean {
@@ -81,7 +82,7 @@ export function repair(
 function edit(
   plan: Plan,
   state: State,
-  key: string,
+  key: Key,
   value: object,
   redraws: number,
 ): boolean {
@@ -203,7 +204,9 @@ function* edits(
       state.path = field.path;
       const plan = compiler.plan(field.schema, state);
       const mode = filled ? NO_EMPTY : field.mode;
+      state.link = field.link;
       const value = attempt(plan, state, field.key, mode);
+      state.link = null;
       if (value === FAILED) return false;
       set(field, value);
       return true;

@@ -9,6 +9,7 @@ import {
   resolveSizes,
 } from "./options.ts";
 import { exhausted, isValid, type Plan, run } from "./plan.ts";
+import { NO_KEY } from "./semantics.ts";
 import {
   createMemory,
   createState,
@@ -81,7 +82,7 @@ function drawOutput(
 ): unknown {
   const { maxAttempts } = state.options;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const input = run(plan, state, "", mode);
+    const input = run(plan, state, NO_KEY, mode);
     // The root was parsed already when it has checks of its own.
     if (state.parsedBy === schema && Object.is(state.parsedInput, input)) {
       return state.parsedOutput;

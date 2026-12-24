@@ -22,6 +22,7 @@ import {
   layoutOf,
   type PipeItem,
 } from "./schema.ts";
+import type { Key } from "./semantics.ts";
 import {
   ABSENT,
   assign,
@@ -87,19 +88,16 @@ export const compileObject: Compile = (head, items, compiler) => {
       const { path } = state;
       const { semantics } = state.options;
       const prefix = below(path);
-      const keys = keysUnder(key);
+      const keys = keysUnder(key, semantics);
       const linked = semantics === null ? null : relations;
       for (let i = 0; i < entries.length; i++) {
         const index = linked === null ? i : linked.order[i]!;
         const entry = entries[index]!;
-        const name = keys[index]!;
         state.path = prefix + entry.name;
         const plan = (entry.plan ??= compiler.plan(entry.schema, state));
-        if (linked !== null) {
-          const meaning = linked.suggest(index, name, result, semantics!);
-          state.link = meaning && { key: name, meaning };
-        }
-        const value = run(plan, state, name, entry.mode);
+        const under = keys[index]!;
+        if (linked !== null) state.link = linked.link(index, under, result);
+        const value = run(plan, state, under, entry.mode);
         if (value !== ABSENT) assign(result, entry.name, value);
       }
       if (linked !== null) {
@@ -132,7 +130,7 @@ function compileRest(head: AnySchema, compiler: Compiler) {
   return (
     result: Record<string, unknown>,
     state: State,
-    key: string,
+    key: Key,
     prefix: string,
   ) => {
     for (let count = size(state); count > 0; count--) {
@@ -367,7 +365,7 @@ function compileCollection<T>(
       isProven(items, sizes) &&
       bounds.min <= bounds.max &&
       (!sized || isIdentity(member)),
-    draw: (state: State, key: string) => {
+    draw: (state: State, key: Key) => {
       assertPossible(bounds, state, type);
       const target = create();
       let size = drawSize(state);

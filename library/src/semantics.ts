@@ -273,12 +273,20 @@ function express(
   };
 }
 
-export interface SemanticTable {
-  /** What an entry means, by its key: see `keysOf`. */
-  get(key: string): Meaning | null;
-  /** Whether that is what the caller decided. */
-  isCustom(key: string): boolean;
+/** An entry, as the values below it are told of it. */
+export interface Key {
+  /** As `keysOf` gives it. */
+  readonly name: string;
+  readonly meaning: Meaning | null;
+  /** Whether the caller decided of the meaning. */
+  readonly isCustom: boolean;
 }
+
+/** That of what no entry holds, and of all when names say nothing. */
+export const NO_KEY: Key = { name: "", meaning: null, isCustom: false };
+
+/** The key of an entry by its name: see `keysOf`. */
+export type SemanticTable = (name: string) => Key;
 
 type Custom = ReadonlyMap<string, SemanticGenerator<SemanticValue> | undefined>;
 
@@ -312,25 +320,16 @@ export function createSemanticTable(
 /** Meanings kept by a table: schemas may be made without end. */
 const MAX_KEPT = 4096;
 
-interface Finding {
-  meaning: Meaning | null;
-  isCustom: boolean;
-}
-
 function createTable(custom: Custom): SemanticTable {
-  const known = new Map<string, Finding>();
-  const find = (key: string) => {
-    let finding = known.get(key);
-    if (finding === undefined) {
-      finding = findMeaning(key, custom);
+  const known = new Map<string, Key>();
+  return (name) => {
+    let key = known.get(name);
+    if (key === undefined) {
+      key = { name, ...findMeaning(name, custom) };
       if (known.size >= MAX_KEPT) known.clear();
-      known.set(key, finding);
+      known.set(name, key);
     }
-    return finding;
-  };
-  return {
-    get: (key) => find(key).meaning,
-    isCustom: (key) => find(key).isCustom,
+    return key;
   };
 }
 
@@ -338,7 +337,7 @@ function createTable(custom: Custom): SemanticTable {
  * The caller's generator for this very name, or else for the built-in key the
  * name comes down to: one given for `email` serves `customerEmail` too.
  */
-function findMeaning(key: string, custom: Custom): Finding {
+function findMeaning(key: string, custom: Custom): Omit<Key, "name"> {
   const senses = (vocabulary ??= readVocabulary());
   const [name, given] = readKey(key);
   const words = wordsOf(name);

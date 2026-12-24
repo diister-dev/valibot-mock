@@ -20,6 +20,7 @@ import {
   type PipeItem,
   unwrap,
 } from "./schema.ts";
+import type { Key } from "./semantics.ts";
 import {
   ABSENT,
   defect,
@@ -38,10 +39,10 @@ import {
 } from "./validate.ts";
 
 /**
- * Draws an input of a node. `key` is the name of the nearest enclosing object
- * entry, as given by `keysOf`, and `mode` the bits of state.ts.
+ * Draws an input of a node. `key` is that of the nearest enclosing object entry,
+ * and `mode` the bits of state.ts.
  */
-export type Draw = (state: State, key: string, mode: number) => unknown;
+export type Draw = (state: State, key: Key, mode: number) => unknown;
 
 export interface Plan {
   readonly schema: AnySchema;
@@ -142,12 +143,7 @@ export function assertUsable(schema: AnySchema, state: State): void {
 }
 
 /** The value of one node: the hooks' when they supply one, or a drawn one. */
-export function run(
-  plan: Plan,
-  state: State,
-  key: string,
-  mode: number,
-): unknown {
+export function run(plan: Plan, state: State, key: Key, mode: number): unknown {
   if (
     state.options.resolve !== null ||
     plan.fake !== null ||
@@ -176,7 +172,7 @@ const MAX_TRUSTED = 3;
 function drawChecked(
   plan: Plan,
   state: State,
-  key: string,
+  key: Key,
   mode: number,
 ): unknown {
   const { maxAttempts } = state.options;
@@ -349,7 +345,7 @@ export const FAILED = Symbol("failed");
 export function attempt(
   plan: Plan,
   state: State,
-  key: string,
+  key: Key,
   mode: number,
 ): unknown {
   const { path, depth, nesting } = state;

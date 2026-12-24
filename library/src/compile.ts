@@ -35,7 +35,7 @@ import {
   type PipeItem,
   PLAIN,
 } from "./schema.ts";
-import type { Meaning } from "./semantics.ts";
+import { type Meaning, NO_KEY } from "./semantics.ts";
 import {
   createMemory,
   createState,
@@ -127,16 +127,12 @@ function createScalar(
   return {
     proven: leaf.proven,
     draw: (state, key) => {
-      const { semantics } = state.options;
-      let meaning: Meaning | null = null;
+      const meaning = state.unnamed ? null : key.meaning;
       let linked: Meaning | null = null;
-      if (leaf.named && semantics !== null && !state.unnamed) {
-        meaning = semantics.get(key);
-        if (state.link !== null && state.link.key === key) {
-          linked = state.link.meaning;
-          // For one value: the items of an array would all be the same.
-          state.link = null;
-        }
+      if (state.link !== null && state.link.key === key) {
+        if (!state.unnamed) linked = state.link.meaning;
+        // For one value: the items of an array would all be the same.
+        state.link = null;
       }
       try {
         return leaf.draw(state.faker, state.path, meaning, linked);
@@ -180,7 +176,7 @@ function createCompiler(sizes: Omit<Defaults, "compileNested">): Compiler {
       compileNested: (schema) => (faker, path) => {
         const state = createState(NESTED_OPTIONS, faker, createMemory());
         state.path = path;
-        return run(plan(schema, state), state, "", 0);
+        return run(plan(schema, state), state, NO_KEY, 0);
       },
     },
     bare: new Map(),

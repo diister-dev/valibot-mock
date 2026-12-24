@@ -24,6 +24,7 @@ import {
   lazyTarget,
   type PipeItem,
 } from "./schema.ts";
+import type { Key } from "./semantics.ts";
 import {
   ABSENT,
   deepen,
@@ -251,7 +252,7 @@ export const compileLazy: Compile = (head, items, compiler) => {
 function enter(
   plan: Plan,
   state: State,
-  key: string,
+  key: Key,
   mode: number,
   height: number,
 ): unknown {

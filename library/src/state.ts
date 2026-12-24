@@ -4,7 +4,7 @@ import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import type { ResolvedOptions } from "./options.ts";
 import { randomOf } from "./random.ts";
 import type { Refused } from "./repair.ts";
-import type { Meaning } from "./semantics.ts";
+import type { Key, Meaning } from "./semantics.ts";
 import type { Refusal } from "./validate.ts";
 
 /** An object entry left out, as opposed to one set to `undefined`. */
@@ -47,6 +47,12 @@ export interface Memory {
   readonly refused: Map<object, Refused>;
 }
 
+/** What a value has to be, for the first scalar drawn under a key. */
+export interface Link {
+  readonly key: Key;
+  readonly meaning: Meaning;
+}
+
 export interface State {
   readonly faker: Faker;
   readonly random: () => number;
@@ -70,7 +76,7 @@ export interface State {
   /** A hook supplied an object: it may hold what a parse strips. */
   foreign: boolean;
   /** What the entry being drawn has to be given those next to it. */
-  link: { readonly key: string; readonly meaning: Meaning } | null;
+  link: Link | null;
   /** Names are ignored: the values they suggest were refused so far. */
   unnamed: boolean;
   /** Paths of what hooks supplied within a value that is checked. */
