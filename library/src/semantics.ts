@@ -9,6 +9,7 @@
 import type { Faker } from "@faker-js/faker";
 import * as fast from "./fast-values.ts";
 import type { Limits } from "./leaf-number.ts";
+import { PLAIN } from "./schema.ts";
 import {
   EMAIL,
   FIRST_NAME,
@@ -320,10 +321,9 @@ export function unlinked(key: Key): Key {
 
 export type SemanticTable = (naming: Naming) => Key;
 
-type Custom = ReadonlyMap<string, SemanticGenerator<SemanticValue> | undefined>;
+type Custom = Map<string, SemanticGenerator<SemanticValue> | undefined>;
 
-const NOTHING: Custom = new Map();
-const defaults = createTable(NOTHING);
+const defaults = createTable(new Map());
 
 /**
  * The built-in table with the caller's on top, whose keys are normalized as
@@ -334,7 +334,7 @@ export function createSemanticTable(
     Record<string, SemanticGenerator<SemanticValue> | undefined>
   > = {},
 ): SemanticTable {
-  const own = new Map<string, SemanticGenerator<SemanticValue> | undefined>();
+  const own: Custom = new Map();
   for (const [key, generator] of Object.entries(custom)) {
     const normalized = normalizeSemanticKey(key);
     // No entry is looked up by a key without a letter from a to z. The
@@ -343,7 +343,7 @@ export function createSemanticTable(
       normalized !== "" &&
       (generator === undefined || generator !== DEFAULT_SEMANTICS[key])
     ) {
-      own.set(normalized, generator && checked(key, generator));
+      own.set(normalized, generator);
     }
   }
   return own.size === 0 ? defaults : createTable(own);
@@ -383,46 +383,36 @@ function findKey({ name, known }: Naming, custom: Custom): Key {
   const generator = custom.get(own);
   return {
     ...createKey(name),
-    meaning: generator === undefined ? null : preferring(generator, builtIn),
+    meaning:
+      generator === undefined ? null : preferring(generator, own, builtIn),
     isCustom: true,
   };
 }
 
-/** Formats are the schema's to tell: the caller's table is for plain types. */
+/**
+ * What the caller's generator returns, where it is of the type of the field.
+ * Formats are the schema's to tell: it is for plain types.
+ */
 function preferring(
   generator: SemanticGenerator<SemanticValue>,
+  key: string,
   builtIn: Meaning | null,
 ): Meaning {
   return (faker, kind, limits) => {
-    if (PLAIN_KINDS.has(kind)) {
-      const value = generator(faker);
+    if (PLAIN.has(kind)) {
+      const value: unknown = generator(faker);
       const type = value instanceof Date ? "date" : typeof value;
+      const isNumeric = type === "number" || type === "date";
+      if (!PLAIN.has(type) || (isNumeric && Number.isNaN(Number(value)))) {
+        throw new TypeError(
+          `the semantic generator "${key}" returned ${
+            isNumeric || value === null ? String(value) : type
+          } instead of a string, a number, a bigint, a boolean or a valid date`,
+        );
+      }
       if (type === kind) return value;
     }
     // Made for a field of the same name and of another type.
     return builtIn === null ? undefined : builtIn(faker, kind, limits);
-  };
-}
-
-const PLAIN_KINDS = new Set(["string", "number", "bigint", "boolean", "date"]);
-
-/** Refuses what a generator without types may return. */
-function checked(
-  key: string,
-  generator: SemanticGenerator<SemanticValue>,
-): SemanticGenerator<SemanticValue> {
-  return (faker) => {
-    const value: unknown = generator(faker);
-    const isUsable =
-      typeof value === "number" || value instanceof Date
-        ? !Number.isNaN(Number(value))
-        : PLAIN_KINDS.has(typeof value);
-    if (isUsable) return value as SemanticValue;
-    const type = value === null ? "null" : typeof value;
-    throw new TypeError(
-      `the semantic generator "${key}" returned ${
-        type === "object" || type === "number" ? String(value) : type
-      } instead of a string, a number, a bigint, a boolean or a valid date`,
-    );
   };
 }

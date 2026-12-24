@@ -92,9 +92,9 @@ function createDraw(options: readonly AnySchema[], compiler: Compiler) {
       let another = true;
       try {
         const selected = select(options, state);
-        const selection = selectionOf(selected.parts);
-        blamed = selection;
         another = selected.chosen;
+        const selection = selectionOf(selected.parts, state);
+        blamed = selection;
         // The last one is tried whatever is known of it.
         if (
           another &&
@@ -144,9 +144,7 @@ function select(options: readonly AnySchema[], state: State) {
           [...parts].every((part) => !excludes(option, part)),
         );
       const eligible = eligibleOptions(open, state, NO_EMPTY);
-      if (eligible.length === 0) {
-        throw failure(state, "intersect", "its options exclude each other");
-      }
+      if (eligible.length === 0) throw excluded(state);
       chosen = true;
       pending.push(pickOne(state.random, eligible));
       continue;
@@ -175,41 +173,42 @@ function select(options: readonly AnySchema[], state: State) {
 /** Schemas that tell nothing about the value: the final parse is their say. */
 const UNINFORMATIVE = new Set(["any", "unknown", "custom"]);
 
+const excluded = (state: State) =>
+  failure(state, "intersect", "its options exclude each other");
+
 /** Selections of one intersection that are kept. */
 const MAX_KEPT = 64;
 
-type Store = (parts: readonly AnySchema[]) => Selection;
+type Store = (parts: readonly AnySchema[], state: State) => Selection;
 
 /** One record per selection: the plan of a combined schema is costly. */
 function createStore(): Store {
   const kept: Selection[] = [];
-  return (parts) => {
+  return (parts, state) => {
     const known = kept.find(
       (entry) =>
         entry.parts.length === parts.length &&
         entry.parts.every((part, index) => part === parts[index]),
     );
     if (known !== undefined) return known;
-    const selection = { parts, combined: combine(parts) };
+    const selection = { parts, combined: combine(parts, state) };
     if (kept.length >= MAX_KEPT) kept.shift();
     kept.push(selection);
     return selection;
   };
 }
 
-/** What stands for parts that have no value in common. */
-const NOTHING = v.never();
-
 /** One schema that stands for all the parts, or null when none can. */
-function combine(parts: readonly AnySchema[]): AnySchema | null {
+function combine(parts: readonly AnySchema[], state: State): AnySchema | null {
   if (parts.length === 1) return parts[0];
+  for (const [index, part] of parts.entries()) {
+    if (parts.slice(0, index).some((earlier) => excludes(earlier, part))) {
+      throw excluded(state);
+    }
+  }
   const heads = parts.map((part) => layoutOf(part).head);
   const [first] = heads;
   if (parts.some((part) => getFakeGenerator(part) !== null)) return null;
-  const excluded = parts.some((part, index) =>
-    parts.slice(0, index).some((earlier) => excludes(earlier, part)),
-  );
-  if (excluded) return NOTHING;
   if (heads.every(({ type }) => OBJECTS.has(type) || type === "record")) {
     return combineObjects(heads);
   }
@@ -272,15 +271,12 @@ function drawParts(
   state: State,
   draw: (schema: AnySchema) => unknown,
 ): unknown {
-  if (combined === NOTHING) {
-    throw failure(state, "intersect", "its options exclude each other");
-  }
   if (combined !== null) return draw(combined);
   const faked = parts.filter((part) => getFakeGenerator(part) !== null);
   const others = parts.filter((part) => !faked.includes(part));
   if (faked.length > 0 && others.length > 0) {
     const values = [
-      drawParts(selectionOf(others), selectionOf, state, draw),
+      drawParts(selectionOf(others, state), selectionOf, state, draw),
       ...faked.map(draw),
     ];
     if (values.every(isPlainObject)) return Object.assign({}, ...values);

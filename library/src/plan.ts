@@ -8,7 +8,7 @@
  * computed by one parse at the root (see generator.ts).
  */
 import { messageOf, MockGenerationError, shown } from "./errors.ts";
-import { getFakeGenerator, getFakeHint } from "./fake.ts";
+import { fakesOf } from "./fake.ts";
 import type { LeafDefaults } from "./leaves.ts";
 import { MAX_REPAIRS, patienceOf, repair } from "./repair.ts";
 import {
@@ -102,6 +102,7 @@ export function createPlan(
 ): Plan {
   const { head, items } = layoutOf(schema);
   const { draw, proven } = compile(head, items, compiler, schema);
+  const { own, later } = fakesOf(schema);
   return {
     schema,
     compiler,
@@ -109,8 +110,8 @@ export function createPlan(
     proven,
     transforms: items.some(isAltering),
     check: undefined,
-    fake: getFakeGenerator(schema),
-    hint: getFakeHint(schema),
+    fake: own,
+    hint: later,
   };
 }
 

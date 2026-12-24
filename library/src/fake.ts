@@ -64,7 +64,7 @@ export interface FakeGenerators {
 
 const NONE: FakeGenerators = { own: null, later: null };
 
-function generatorsOf(schema: AnySchema): FakeGenerators {
+export function fakesOf(schema: AnySchema): FakeGenerators {
   if (!Array.isArray(schema.pipe)) return NONE;
   const facts = factsOf(schema);
   if (facts.fakes === undefined) {
@@ -97,12 +97,5 @@ function collect(
 export function getFakeGenerator(
   schema: AnySchema,
 ): FakeGeneratorFn<unknown> | null {
-  return generatorsOf(schema).own;
-}
-
-/** One whose values may be no inputs of the schema, or null. */
-export function getFakeHint(
-  schema: AnySchema,
-): FakeGeneratorFn<unknown> | null {
-  return generatorsOf(schema).later;
+  return fakesOf(schema).own;
 }

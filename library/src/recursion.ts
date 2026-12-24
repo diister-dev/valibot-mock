@@ -7,7 +7,10 @@ import { getFakeGenerator } from "./fake.ts";
 import { collectionBounds } from "./leaves.ts";
 import {
   type AnySchema,
+  childrenOf,
   CHOICES,
+  COLLECTIONS,
+  domainOf,
   entryNames,
   factsOf,
   isOmittable,
@@ -121,39 +124,31 @@ function examine(
   if (CHOICES.has(type)) {
     return head.options.some((option: AnySchema) => fits(option, mode));
   }
-  switch (type) {
-    case "array":
-      return collectionBounds(items, 0).min === 0 || fits(head.item);
-    case "set":
-      return collectionBounds(items, 0).min === 0 || fits(head.value);
-    case "map":
-    case "record":
-      return (
-        collectionBounds(items, 0).min === 0 ||
-        (fits(head.key) && fits(head.value))
-      );
-    case "intersect":
-      return (
-        EMPTY_VALUES.some(
-          (value) => !refusedBy(mode, value) && accepts(head, value),
-        ) || head.options.every((option: AnySchema) => fits(option, NO_EMPTY))
-      );
-    case "lazy": {
-      if (height === 0) return false;
-      const target = safeTarget(head);
-      if (target === undefined) return true;
-      const isNew = factsOf(target).heights?.[mode] === undefined;
-      if (isNew && --search.targets < 0) return false;
-      return measure(target, height - 1, mode, search) < height;
-    }
-    case "null":
-      return !refusedBy(mode, null);
-    case "undefined":
-    case "void":
-      return !refusedBy(mode, undefined);
-    default:
-      return type !== "never";
+  if (COLLECTIONS.has(type)) {
+    return (
+      collectionBounds(items, 0).min === 0 ||
+      childrenOf(head).every((child) => fits(child))
+    );
   }
+  if (type === "intersect") {
+    return (
+      EMPTY_VALUES.some(
+        (value) => !refusedBy(mode, value) && accepts(head, value),
+      ) || head.options.every((option: AnySchema) => fits(option, NO_EMPTY))
+    );
+  }
+  if (type === "lazy") {
+    if (height === 0) return false;
+    const target = safeTarget(head);
+    if (target === undefined) return true;
+    const isNew = factsOf(target).heights?.[mode] === undefined;
+    if (isNew && --search.targets < 0) return false;
+    return measure(target, height - 1, mode, search) < height;
+  }
+  const values = domainOf(head);
+  return values === null
+    ? type !== "never"
+    : values.some((value) => !refusedBy(mode, value));
 }
 
 /** The empty values that a wrapper adds to those of the schema it holds. */
