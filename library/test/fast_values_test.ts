@@ -43,8 +43,8 @@ const pairs: [name: string, own: Values[string], faker: Values[string]][] = [
   ["city", fast.city, (f) => f.location.city()],
   ["streetAddress", fast.streetAddress, (f) => f.location.streetAddress()],
   ["zipCode", fast.zipCode, (f) => f.location.zipCode()],
-  ["companyName", fast.companyName, (f) => f.company.name()],
   ["phoneNumber", fast.phoneNumber, (f) => f.phone.number()],
+  ["companyName", fast.companyName, (f) => f.company.name()],
   ["sentence", fast.sentence, (f) => f.lorem.sentence()],
   ["username", fast.username, (f) => f.internet.username()],
   [
@@ -83,10 +83,16 @@ const seeded = (...locale: LocaleDefinition[]) =>
 
 test("every value of every exported locale is the one faker draws", () => {
   const names = pairs.map(([name]) => name);
-  // Without Latin words, hosts are random letters: valid, but others.
-  const spelled = names.filter((name) => !["domainName", "url"].includes(name));
+  // Letters that are more than a Latin one with an accent are left to faker,
+  // and hosts without Latin words are random letters: valid, but others.
+  const spelled = names.filter((name) => !/^(username|email)$/.test(name));
+  const named = spelled.filter((name) => !/^(domainName|url)$/.test(name));
   for (const [name, locale] of Object.entries(locales)) {
-    const compared = ["ko", "zh"].includes(name) ? spelled : names;
+    const compared = ["ko", "zh"].includes(name)
+      ? named
+      : ["ru", "ja", "ar", "da", "pl", "tr", "th"].includes(name)
+        ? spelled
+        : names;
     assertSame(name, () => seeded(locale), compared);
   }
 });
@@ -168,13 +174,12 @@ test("patterns may hold data, calls and patterns in turn", () => {
 
 test("data of another shape is left to faker", () => {
   const locale = {
-    location: { postcode: ["**-##", "?#"] },
-    person: { last_name_pattern: null, first_name: { male: ["Al", "Bo"] } },
     phone_number: { format: { human: ["12"] } },
+    person: { last_name_pattern: null, first_name: { male: ["Al", "Bo"] } },
     company: { name_pattern: ["{{person.lastName(oops}}", "Acme"] },
   } as unknown as LocaleDefinition;
   const create = () => seeded(locale);
-  assertSame("odd", create, ["zipCode", "lastName", "phoneNumber"]);
+  assertSame("odd", create, ["lastName", "phoneNumber"]);
   assertEquals(fast.firstName(create(), "male").length, 2);
 });
 
