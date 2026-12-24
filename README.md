@@ -15,23 +15,30 @@ This package allows you to automatically generate valid test data from [Valibot]
 ## 📋 Supported types
 
 ### Primitive types
-- `string`, `number`, `boolean`, `date`, `bigint`
-- Pipe support: `minLength`, `maxLength`, `regex`, `min`, `max`, `integer`, `isoTimestamp`
+- `string`, `number`, `boolean`, `date`, `bigint`, `symbol`, `nan`
+- Pipe support: `minLength`, `maxLength`, `regex`, `minValue`, `maxValue`, `integer`, `email`, `url`, `uuid`, `ip`, `isoTimestamp`, and the other regex-backed actions (`ulid`, `slug`, `isoDate`, …)
+- Any other check is honoured by drawing again until the value passes
 
 ### Collection types
-- `array`, `object`, `record`, `map`, `set`, `tuple`
+- `array`, `record`, `map`, `set`
+- `object`, `looseObject`, `strictObject`, `objectWithRest`
+- `tuple`, `looseTuple`, `strictTuple`, `tupleWithRest`
 
 ### Choice types
 - `union`, `enum`, `picklist`, `literal`, `variant`
 
 ### Modifier types
-- `optional`, `nullable`, `nullish`, `nonNullable`, `nonNullish`, `nonOptional`
+- `optional`, `exactOptional`, `undefinedable`, `nullable`, `nullish`, `nonNullable`, `nonNullish`, `nonOptional`
 - `brand` - for branded/tagged types
 
 ### Special types
 - `lazy`, `intersect`, `custom`, `unknown`, `any`
 - `null`, `undefined`, `void`, `never`
-- `file`, `blob`
+- `file`, `blob`, `instance`, `function`, `promise`
+
+The generator cannot guess what a `custom`, an `instance` or a `check` expects:
+when its guess is refused, generation [fails](#failures) and names the field.
+Give that field a `fake()`.
 
 ## 🚀 Installation
 
@@ -69,8 +76,8 @@ const UserSchema = v.object({
   email: v.pipe(v.string(), v.email()),
   firstName: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(32))),
   lastName: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(32))),
-  age: v.pipe(v.number(), v.integer(), v.min(18), v.max(120)),
-  status: v.enum(["active", "inactive", "pending"]),
+  age: v.pipe(v.number(), v.integer(), v.minValue(18), v.maxValue(120)),
+  status: v.picklist(["active", "inactive", "pending"]),
   roles: v.array(v.string()),
   createdAt: v.pipe(v.string(), v.isoTimestamp())
 });
@@ -85,8 +92,6 @@ console.log(mockUser);
 const mockUsers = generator.generateMany(5);
 console.log(mockUsers);
 ```
-
-### Advanced Usage
 
 ### Custom Data Generation with `fake()`
 
@@ -134,40 +139,58 @@ const userData = mockGenerator.generate();
 // Output:
 // {
 //   firstName: "John",
-//   lastName: "Doe", 
+//   lastName: "Doe",
 //   email: "john.doe@example.com",
 //   age: 25.4,
 //   bio: "Software engineer and coffee enthusiast"
 // }
 ```
 
-### Fake Generator Function
-
-The `fake()` function accepts a generator function with two parameters:
-
-```typescript
-fake((faker, context) => {
-  // faker: Faker.js instance with full API
-  // context: { path: string } - current field path for debugging
-  return faker.datatype.uuid();
-})
-```
-
-### Combining with Locale Support
+### Seed, dates and locale
 
 ```ts
+import * as v from "valibot";
 import { createMockGenerator, locales } from "@diister/valibot-mock";
 
-const generator = createMockGenerator(UserSchema, {
-  faker: { 
-    locale: [locales.fr], 
-    seed: 42 
-  },
-  maxAttempts: 15, // Number of attempts to generate a valid value
-  defaultArrayMaxLength: 5, // Max size for arrays by default
-  defaultStringMaxLength: 100 // Max size for strings by default
+const PersonSchema = v.object({ firstName: v.string(), bornOn: v.date() });
+
+const generator = createMockGenerator(PersonSchema, {
+  faker: {
+    locale: locales.fr,
+    seed: 42,
+    refDate: "2026-01-01T00:00:00.000Z"
+  }
 });
 ```
+
+With a given version of the library, the same seed yields the same values on
+every runtime. Generated dates are relative to `refDate`; without it, a seeded
+generator uses a fixed date (2025-01-01) so that its output does not drift from
+one day to the next, and an unseeded one uses the current time.
+
+Several locales can be given in order of preference. What they lack is taken
+from English.
+
+### Overriding fields
+
+`generate()` and `generateMany()` accept values for the top-level fields of an
+object:
+
+```ts
+import * as v from "valibot";
+import { createMockGenerator } from "@diister/valibot-mock";
+
+const PostSchema = v.object({ id: v.number(), authorId: v.string() });
+const posts = createMockGenerator(PostSchema);
+
+posts.generate({ authorId: "user-1" });
+posts.generateMany(3, { authorId: "user-1" });         // same value in every item
+posts.generateMany(3, (index) => ({ id: index + 1 })); // one value per item
+```
+
+Overrides replace fields of the finished output and are **not validated**. They
+only apply to schemas that produce a plain object. To have a value validated, or
+to reach a nested field, use [`resolve`](#the-resolve-hook).
 
 ## 📖 API
 
@@ -185,8 +208,9 @@ Creates a mock generator for a given schema.
 ```ts
 interface MockGeneratorOptions {
   faker?: {
-    locale?: LocaleDefinition | LocaleDefinition[];  // use the exported locales
-    seed?: number;                   // Seed for reproducible results
+    locale?: LocaleDefinition | LocaleDefinition[]; // use the exported locales
+    seed?: number;                  // Seed for reproducible results
+    refDate?: Date | string | number; // "Now" for generated dates
     randomizer?: Randomizer;
   };
   maxAttempts?: number;             // Max attempts per value (default: 100)
@@ -196,21 +220,50 @@ interface MockGeneratorOptions {
 
   // Realistic values for recognised field names — see "Semantic field names".
   // `false` disables the tier; a record extends or overrides the built-in table.
-  semantics?: Record<string, SemanticGenerator> | false;
+  semantics?: false | Readonly<Record<string, SemanticGenerator | undefined>>;
 
   // Caller-side hook consulted at every node — see "The resolve hook".
   resolve?: (node: ResolveNode) => unknown;
 }
 ```
 
+The bounds written in the schema always win over the two `default…MaxLength`
+options. A numeric option that is negative, `NaN` or infinite throws a
+`RangeError`.
+
 #### Returns
 
 A `MockGenerator` object with methods:
-- `generate()`: Generate a single value
-- `generateMany(count)`: Generate multiple values
+- `generate(overrides?)`: Generate a single value
+- `generateMany(count, overrides?)`: Generate multiple values
 
 Generation consults three tiers, in this order: `resolve`, then `fake()`
 attached to the schema, then `semantics`.
+
+An optional field that is absent has no key at all. Recursive schemas (`lazy`)
+are bounded: past a small depth, generation prefers empty collections, absent
+values and non-recursive options.
+
+#### Transforms
+
+`fake()` and `resolve` return what the schema takes as **input**. Transforms run
+once, on the whole value:
+
+```ts
+import * as v from "valibot";
+import { createMockGenerator, fake } from "@diister/valibot-mock";
+
+const LineSchema = v.object({
+  price: v.pipe(
+    v.string(),
+    v.decimal(),
+    fake((faker) => faker.commerce.price()), // "12.50"
+    v.transform(Number)
+  )
+});
+
+createMockGenerator(LineSchema).generate(); // { price: 12.5 }
+```
 
 #### Failures
 
@@ -218,6 +271,10 @@ When no valid value can be produced, `generate()` throws a
 `MockGenerationError` (exported) carrying the node's `path`, its
 `schemaType` and, for a regex-backed string, its `pattern`. Nothing is
 printed to the console.
+
+That includes a `fake()` that throws (the original error is the `cause`) or
+never returns a valid value, an invalid value from `resolve`, and a schema type
+the generator does not know. None of them falls back to random data.
 
 A regex-backed string is drawn from the pattern with its quantifiers bounded
 so that the result fits `maxLength` (nested repetitions such as
@@ -235,15 +292,28 @@ anything else is taken as the value, validated like a generated one, and its
 subtree is not visited.
 
 ```ts
+import * as v from "valibot";
 import { createMockGenerator, SKIP } from "@diister/valibot-mock";
 
-const gen = createMockGenerator(OrderSchema, {
-  resolve: (node) => (node.path === "customer.id" ? "cus_fixed" : SKIP),
+const OrderSchema = v.object({
+  customer: v.object({ id: v.string(), email: v.pipe(v.string(), v.email()) }),
+  items: v.array(v.object({ sku: v.string() }))
+});
+
+const generator = createMockGenerator(OrderSchema, {
+  resolve: (node) => (node.path === "customer.id" ? "cus_fixed" : SKIP)
 });
 ```
 
-`node.path` is dot-separated from the root (`""` at the root) and includes array
-indices, e.g. `"items.0.sku"`.
+`node.path` is dot-separated from the root (`""` at the root):
+
+| Node | Path |
+| --- | --- |
+| Object field | `customer.id` |
+| Array or tuple item | `items.0.sku` |
+| Record value | `prices.<key>` |
+| Map or set item | `tags.0` |
+| Record or map key | the path of the record or map |
 
 ### Semantic field names
 
@@ -252,20 +322,26 @@ Plain strings are generated from their field name when it is recognised, so a
 normalised — `first_name`, `First-Name` and `firstName` all match `firstname`.
 
 ```ts
+import * as v from "valibot";
 import {
   createMockGenerator,
   DEFAULT_SEMANTICS,
-  normalizeSemanticKey,
+  normalizeSemanticKey
 } from "@diister/valibot-mock";
 
 normalizeSemanticKey("First-Name"); // "firstname"
 Object.keys(DEFAULT_SEMANTICS);     // the built-in table
 
 // Extend or override it; pass `false` to switch the tier off entirely.
-createMockGenerator(schema, {
-  semantics: { sku: (faker) => faker.string.alphanumeric(8).toUpperCase() },
+createMockGenerator(v.object({ sku: v.string(), email: v.string() }), {
+  semantics: {
+    sku: (faker) => faker.string.alphanumeric(8).toUpperCase(),
+    email: undefined // no longer recognised
+  }
 });
 ```
+
+Items of an array, record, map or set use the name of the field that holds them.
 
 ### `fake(generatorFn)`
 
@@ -281,9 +357,10 @@ Creates custom data generators for more realistic mock data.
 
 ```typescript
 fake((faker, context) => {
-  // Use any Faker.js method
-  return faker.person.firstName();
-})
+  // context: { path: string } - current field path
+  console.log(context.path);
+  return faker.string.uuid();
+});
 ```
 
 ### Exported locales
@@ -291,19 +368,26 @@ fake((faker, context) => {
 ```ts
 import { locales } from "@diister/valibot-mock";
 
-// Available locales
-locales.en    // English
-locales.fr    // French
-locales.de    // German
-locales.es    // Spanish
-locales.it    // Italian
-locales.ja    // Japanese
-locales.ko    // Korean
-locales.pt    // Portuguese
-locales.ru    // Russian
-locales.zh    // Chinese
-// ... and many more
+locales.en; // English
+locales.fr; // French
+locales.es; // Spanish
+locales.de; // German
+locales.it; // Italian
+locales.ru; // Russian
+locales.ja; // Japanese
+locales.ko; // Korean
+locales.zh; // Chinese (Simplified)
+locales.ar; // Arabic
+locales.nl; // Dutch
+locales.sv; // Swedish
+locales.da; // Danish
+locales.fi; // Finnish
+locales.pl; // Polish
+locales.tr; // Turkish
+locales.th; // Thai
 ```
+
+Any other locale can be imported from `@faker-js/faker`.
 
 ## 🔧 Development
 

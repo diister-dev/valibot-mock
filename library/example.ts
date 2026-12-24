@@ -37,7 +37,7 @@ console.log(JSON.stringify(basicUser, null, 2));
 console.log("\n2. With French locale:");
 const frenchGenerator = createMockGenerator(UserSchema, {
   faker: {
-    locale: [locales.fr, locales.en], // Fallback to English if French data not available
+    locale: locales.fr,
     seed: 12345, // For reproducible results
   },
 });
@@ -66,10 +66,9 @@ const ComplexSchema = v.object({
 console.log("\n4. Complex schema with various Valibot types:");
 const complexGenerator = createMockGenerator(ComplexSchema, {
   faker: {
-    locale: [locales.de, locales.en],
+    locale: locales.de,
     seed: 42,
   },
-  maxAttempts: 20, // Higher attempts for complex regex
   defaultArrayMaxLength: 5,
 });
 
@@ -85,8 +84,7 @@ console.log(
   ),
 );
 
-console.log("\n=== Example completed successfully! ===");
-
+console.log("\n5. Schemas that accept anything:");
 const optionalAny = v.optional(v.any());
 const optionalUnknown = v.optional(v.unknown());
 
@@ -98,3 +96,5 @@ console.log(
   "Generated optional unknown:",
   createMockGenerator(optionalUnknown).generate(),
 );
+
+console.log("\n=== Example completed successfully! ===");

@@ -2,6 +2,9 @@ name: Publish
 
 # Tag or manual only — this used to publish on every push to main, so a merged
 # README fix was a release.
+#
+# The trusted publishers on npmjs.com and jsr.io are bound to this repository
+# and, on npm, to this file's name: renaming it breaks publishing.
 on:
   push:
     tags:
@@ -14,12 +17,65 @@ on:
         options: [both, npm, jsr]
         default: both
 
+# `id-token: write` is granted only to the two jobs that publish.
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: library
 
 jobs:
-  publish:
+  verify:
+    name: Verify before publishing
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # A tag must match the manifest. A manual run from main has no tag to
+      # compare with, so it says which version it is about to publish; from
+      # any other ref it is refused. This catches mistakes, not a hostile
+      # branch, which could edit this very file.
+      - name: Refuse a ref or a version that is not a release
+        run: |
+          version="$(sed -nE 's/^  "version": "([^"]+)".*/\1/p' package.json)"
+          case "$GITHUB_REF" in
+            refs/tags/v*)
+              tag="${GITHUB_REF#refs/tags/v}"
+              if [ "$tag" != "$version" ]; then
+                echo "::error::tag v$tag does not match package.json version $version"
+                exit 1
+              fi
+              ;;
+            refs/heads/main)
+              echo "::notice::manual run from main: publishing $version, no tag was checked"
+              ;;
+            *)
+              echo "::error::publish from main or a v* tag, not from $GITHUB_REF"
+              exit 1
+              ;;
+          esac
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - run: bun install --frozen-lockfile
+
+      - name: Typecheck, lint, test and build
+        run: |
+          bun run check
+          bun run lint
+          bun test
+          bun run build
+
+  npm:
+    name: Stage on npm
+    needs: verify
+    if: inputs.registry != 'jsr'
     runs-on: ubuntu-latest
 
     permissions:
@@ -28,6 +84,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -38,35 +96,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           # 24 ships npm 11.19, past trusted publishing's 11.5.1 floor.
-          # (CI pins 22.18 instead, to test at the engines floor.)
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
 
       - run: bun install --frozen-lockfile
 
-      - name: Verify before publishing
-        run: |
-          bun run check
-          bun run lint
-          bun test
-          bun run build
-
-      - name: Refuse to publish a version that is not the tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          manifest="$(node -p "require('./package.json').version")"
-          if [ "$tag" != "$manifest" ]; then
-            echo "tag $tag does not match package.json version $manifest" >&2
-            exit 1
-          fi
+      - run: bun run build
 
       # Staged, not direct: the version lands in a pending state and only goes
       # live once a maintainer runs `npm stage approve <id>` and clears a 2FA
-      # challenge. A compromised workflow therefore cannot ship anything.
+      # challenge. That holds for npm alone — JSR has no such stage.
       - name: Stage the npm release
-        if: inputs.registry != 'jsr'
         # npm tags "latest" whatever the version says, so the dist-tag comes
         # from the version's own prerelease identifier instead.
         run: |
@@ -79,6 +120,37 @@ jobs:
           npm stage publish --access public --tag "$tag"
           echo "Staged. Release it with: npm stage list && npm stage approve <id>"
 
-      - name: Publish to JSR
-        if: inputs.registry != 'npm'
-        run: npx jsr publish
+  jsr:
+    name: Publish to JSR
+    needs: verify
+    if: inputs.registry != 'npm'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # `jsr publish` resolves the npm dependencies from node_modules.
+      - run: bun install --frozen-lockfile
+
+      # Stages README.md and LICENSE; JSR ships the sources, not a build.
+      - run: bun run check:package
+
+      # Live at once, and a JSR version can never be replaced. The exact
+      # version matters because this tool runs with the publishing identity;
+      # it pins, by checksum, the Deno binary it downloads.
+      - run: npx --yes jsr@0.14.3 publish

@@ -33,16 +33,22 @@ const repoRoot = path.resolve(packageDir, "..");
 const packagePath = path.join(packageDir, "package.json");
 const jsrPath = path.join(packageDir, "jsr.json");
 
-/** Replaces the `version` field in place, leaving the rest byte-for-byte. */
-function withVersion(source: string, version: string): string {
-  const patched = source.replace(
-    /("version"\s*:\s*)"[^"]*"/,
-    `$1${JSON.stringify(version)}`,
-  );
-  if (patched === source) {
-    throw new Error("no `version` field found to update");
+/** The grammar of semver.org, which both registries enforce. */
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?$/;
+
+const VERSION_FIELD = /("version"\s*:\s*)"[^"]*"/;
+
+/**
+ * Replaces the `version` field in place, leaving the rest byte-for-byte. A
+ * manifest already at that version is left alone: bringing the other one in
+ * line is what this script tells people to run on a mismatch.
+ */
+function withVersion(file: string, source: string, version: string): string {
+  if (!VERSION_FIELD.test(source)) {
+    throw new Error(`no \`version\` field found in ${file}`);
   }
-  return patched;
+  return source.replace(VERSION_FIELD, `$1${JSON.stringify(version)}`);
 }
 
 const writeFlag = process.argv.indexOf("--write");
@@ -52,12 +58,18 @@ if (writeFlag !== -1 && !requested) {
   throw new Error("--write needs a version, e.g. --write 0.1.9");
 }
 
+if (requested && !SEMVER.test(requested)) {
+  throw new Error(
+    `${JSON.stringify(requested)} is not a semver version, e.g. 0.1.9 or 0.2.0-beta.1`,
+  );
+}
+
 let packageSource = await readFile(packagePath, "utf8");
 let jsrSource = await readFile(jsrPath, "utf8");
 
 if (requested) {
-  packageSource = withVersion(packageSource, requested);
-  jsrSource = withVersion(jsrSource, requested);
+  packageSource = withVersion("package.json", packageSource, requested);
+  jsrSource = withVersion("jsr.json", jsrSource, requested);
   await writeFile(packagePath, packageSource);
   await writeFile(jsrPath, jsrSource);
 }

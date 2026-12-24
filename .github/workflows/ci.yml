@@ -11,6 +11,9 @@ on:
       - develop
       - release/*
 
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: library
@@ -61,7 +64,10 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.18
+          # Runs the TypeScript sources directly, so it needs a Node that
+          # strips types by default (22.18+), above the engines floor. The
+          # `consumers` job is the one that covers the floor.
+          node-version: "22.18"
 
       - uses: denoland/setup-deno@v2
         if: matrix.runtime == 'deno'
@@ -83,17 +89,24 @@ jobs:
         run: deno test -A --no-check test/
 
   consumers:
-    name: Consume the built package (${{ matrix.runtime }})
+    name: Consume the built package (${{ matrix.runtime }}${{ matrix.runtime == 'node' && format(' {0}', matrix.node) || '' }})
     runs-on: ubuntu-latest
     needs: static
 
     # Installs the real tarball into an empty project — the only thing that
     # exercises the `exports` map, the `.d.ts`, and valibot resolving to the
-    # consumer's own copy the way a user does.
+    # consumer's own copy the way a user does. The package is plain JavaScript
+    # here, so this is also where the floor of `engines` is tested.
     strategy:
       fail-fast: false
       matrix:
-        runtime: [bun, node]
+        include:
+          - runtime: bun
+            node: "22.18"
+          - runtime: node
+            node: "20.19.0"
+          - runtime: node
+            node: "22.18"
 
     steps:
       - uses: actions/checkout@v5
@@ -104,7 +117,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.18
+          node-version: ${{ matrix.node }}
 
       - run: bun install --frozen-lockfile
 
