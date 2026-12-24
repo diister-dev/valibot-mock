@@ -585,3 +585,21 @@ test("a repaired value holds nothing its schema does not declare", () => {
     assertEquals(Object.keys(z.payment).length, 2);
   }
 });
+
+test("a hopeless check does not multiply the repairs below it", () => {
+  let calls = 0;
+  const line = v.pipe(
+    v.object({ a: v.number(), b: v.number(), c: v.number() }),
+    v.check(({ a, b, c }) => {
+      calls++;
+      return a * b === c;
+    }),
+  );
+  const schema = v.pipe(
+    v.object({ lines: v.pipe(v.array(line), v.length(50)), size: v.number() }),
+    v.check(({ size }) => size === 0.123),
+  );
+  const generator = createMockGenerator(schema, { faker: { seed: 1 } });
+  assertThrows(() => generator.generate(), MockGenerationError);
+  assert(calls < 15_000, `${calls} calls`);
+});

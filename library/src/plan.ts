@@ -197,17 +197,21 @@ function drawChecked(
     }
     // What hooks supplied to the refused draw.
     if (state.nesting === 1) state.supplied = null;
+    // The repairs of the nodes below cost too much for another one.
+    const isLast = budget.below < 0;
     const isRepaired =
-      attempt >= patience && budget.barren > 0 && budget.cost > 0;
+      isLast || (attempt >= patience && budget.barren > 0 && budget.cost > 0);
     if (isRepaired) state.trace ??= createTrace();
     state.effort = Math.max(effort, attempt);
     // What the draw throws is not retried: the node below did already.
     const under = attempt === 0 ? key : again;
+    const { spent } = state;
     const value = plan.draw(
       state,
       attempt < maxAttempts / 2 ? under : UNNAMED,
       mode,
     );
+    budget.below -= state.spent - spent;
     // An entry left out is not parsed by its object either.
     let isAccepted = value === ABSENT || isValid(plan, state, value);
     if (isAccepted) {
@@ -223,6 +227,7 @@ function drawChecked(
       state.nesting--;
       return value;
     }
+    if (isLast) break;
   }
   throw exhausted(plan, state);
 }

@@ -43,16 +43,23 @@ const MAX_BARREN = 10;
  * fields it depends on.
  */
 const MAX_COST = 20_000;
+/**
+ * What the repairs of the nodes below may cost: past that, they are drawn once
+ * more, for the last time.
+ */
+const MAX_BELOW = 5_000;
 
-/** What is left for the repairs of one node. */
+/** What is left for the repairs of one node, and of those below it. */
 export interface Budget {
   barren: number;
   cost: number;
+  below: number;
 }
 
 export const createBudget = (): Budget => ({
   barren: MAX_BARREN,
   cost: MAX_COST,
+  below: MAX_BELOW,
 });
 
 /** How many draws of a value are refused before one is edited. */
@@ -121,9 +128,10 @@ function edit(
       current.reads,
     );
     const changes: Change[] = [];
-    const tools = createTools(state, changes);
+    const tools = createTools(state, changes, budget);
     for (const _ of edits(links, tools, redraws)) {
       budget.cost -= links.fields.length;
+      state.spent += links.fields.length;
       if (--left < 0) return false;
       if (++state.refusals > MAX_REFUSALS) return false;
       if (isValid(plan, state, value)) {
@@ -226,7 +234,7 @@ function undo(changes: Change[], count: number): void {
   while (changes.length > count) changes.pop()!.undo();
 }
 
-function createTools(state: State, changes: Change[]): Tools {
+function createTools(state: State, changes: Change[], budget: Budget): Tools {
   const { random } = state;
   const trace = state.trace!;
   const put = ({ holder, name }: Field, value: unknown) => {
@@ -257,13 +265,16 @@ function createTools(state: State, changes: Change[]): Tools {
     redraw: (field, { filled = false, named = true } = {}) => {
       const { path, drawn } = field;
       const { plan, key, mode } = drawn!;
+      if (budget.below < 0 && isHolder(contentOf(field))) return false;
       state.path = path;
+      const { spent } = state;
       const value = attempt(
         plan,
         state,
         named ? key : UNNAMED,
         filled ? NO_EMPTY : mode,
       );
+      budget.below -= state.spent - spent;
       if (value === FAILED) return false;
       set(field, value);
       return true;

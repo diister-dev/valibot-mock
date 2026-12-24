@@ -66,6 +66,8 @@ export class State {
   effort = 0;
   /** Refused draws since the outermost checked node began. */
   refusals = 0;
+  /** What repairs cost since the start: see repair.ts. */
+  spent = 0;
   /** Branches given up since the start. */
   failures = 0;
   /** A hook or a repair put in what the parse of the root may strip. */
