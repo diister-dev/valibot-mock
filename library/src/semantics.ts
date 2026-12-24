@@ -201,7 +201,7 @@ function readRows(rows: readonly Row[]): Record<string, SemanticGenerator> {
 export const DEFAULT_SEMANTICS: Readonly<Record<string, SemanticGenerator>> =
   readRows(TEXTS);
 
-/** Senses {@link nameKey} gives to a name, which no key has by itself. */
+/** What semantic-names.ts finds in a name, which no key says by itself. */
 const INTERNAL: readonly Row[] = [
   // Names something without pretending to know what.
   ["@name", (f) => fast.phrase(f, 2, 2)],
