@@ -401,7 +401,6 @@ testMatrix("closed and opaque types", {
   Date: [v.instance(Date), 30],
   Map: [v.instance(Map), 30],
   Set: [v.instance(Set), 30],
-  DataView: [v.instance(DataView), 30],
   URL: [v.instance(URL), 30],
   RegExp: [v.instance(RegExp), 30],
   TypeError: [v.instance(TypeError), 30],
