@@ -1,5 +1,6 @@
 /** Realistic values of the string formats valibot knows by name. */
 
+import { domainName, email, url } from "./fast-values.ts";
 import type { Draw, Way } from "./leaf-pipe.ts";
 import { fitWindow } from "./leaf-pipe.ts";
 import { latest, referenceTime, YEAR } from "./leaf-number.ts";
@@ -81,7 +82,7 @@ function fitUrl(value: string, parts: Parts, word: string): string {
 }
 
 const EMAIL: Format = {
-  realistic: (_, faker) => faker.internet.email(),
+  realistic: (_, faker) => email(faker),
   samples: ["Una.Rath@yahoo.com", "Clement_Ratke57@hotmail.com"],
   fit: fitEmail,
   patterns: [
@@ -108,7 +109,7 @@ export const FORMATS: Readonly<Record<string, Format>> = {
   email: EMAIL,
   rfc_email: EMAIL,
   url: {
-    realistic: (_, faker) => faker.internet.url(),
+    realistic: (_, faker) => url(faker),
     samples: ["https://bad-yogurt.info/", "https://well-lit-carnival.name"],
     fit: fitUrl,
     patterns: [
@@ -118,7 +119,7 @@ export const FORMATS: Readonly<Record<string, Format>> = {
     ],
   },
   domain: {
-    realistic: (_, faker) => faker.internet.domainName(),
+    realistic: (_, faker) => domainName(faker),
     samples: ["sad-barium.com", "talkative-pantyhose.info"],
     fit: (value, { startsWith, middle, endsWith }, word) =>
       startsWith +

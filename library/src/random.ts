@@ -104,31 +104,48 @@ export function pickOne<T>(random: Random, values: readonly T[]): T {
 export const ALPHANUMERICS =
   "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-/**
- * `length` characters of `alphabet`. With the default one this is
- * `faker.string.alphanumeric(length)`, draw for draw: faker rebuilds and
- * filters its 62-character alphabet on every call.
- */
+/** `length` characters of `alphabet`, as many as it can from each draw. */
 export function characters(
   random: Random,
   length: number,
   alphabet: string = ALPHANUMERICS,
 ): string {
+  const size = alphabet.length;
+  // Within the integers engines are quick at, and the 32 bits a randomizer of
+  // the user's may be limited to.
+  let each = 1;
+  let span = size;
+  for (; each < 30 && span * size <= 1 << 30; span *= size) each++;
   let text = "";
-  for (let i = 0; i < length; i++) {
-    text += alphabet[Math.floor(random() * alphabet.length)]!;
+  for (let left = length; left > 0; left -= each) {
+    let drawn = Math.floor(random() * span);
+    for (let i = Math.min(left, each); i > 0; i--) {
+      text += alphabet[drawn % size]!;
+      drawn = (drawn / size) | 0;
+    }
   }
   return text;
 }
 
-const HEX = "0123456789abcdef";
+const pairs: string[] = [];
 
-/**
- * `faker.string.uuid()` (version 4), draw for draw: faker draws the 30 free
- * digits first, the variant digit last.
- */
+/** Two hexadecimal digits. */
+const byte = (bits: number) => pairs[bits & 255]!;
+
+/** A version 4 UUID. */
 export function uuid(random: Random): string {
-  const head = `${characters(random, 8, HEX)}-${characters(random, 4, HEX)}-4${characters(random, 3, HEX)}-`;
-  const tail = `${characters(random, 3, HEX)}-${characters(random, 12, HEX)}`;
-  return `${head}${HEX[Math.floor(random() * 4 + 8)]!}${tail}`;
+  for (let i = pairs.length; i < 256; i++) {
+    pairs.push((i + 256).toString(16).slice(1));
+  }
+  const a = Math.floor(random() * 4294967296);
+  const b = Math.floor(random() * 4294967296);
+  const c = Math.floor(random() * 4294967296);
+  const d = Math.floor(random() * 4294967296);
+  return (
+    `${byte(a >>> 24)}${byte(a >>> 16)}${byte(a >>> 8)}${byte(a)}-` +
+    `${byte(b >>> 24)}${byte(b >>> 16)}-` +
+    `${byte(((b >>> 8) & 0x0f) | 0x40)}${byte(b)}-` +
+    `${byte(((c >>> 24) & 0x3f) | 0x80)}${byte(c >>> 16)}-` +
+    `${byte(c >>> 8)}${byte(c)}${byte(d >>> 24)}${byte(d >>> 16)}${byte(d >>> 8)}${byte(d)}`
+  );
 }
