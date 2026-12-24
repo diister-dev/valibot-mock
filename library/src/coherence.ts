@@ -249,7 +249,8 @@ function findLink(name: string, names: Names): Dependence | null {
   const rules = (rulesOf ??= readRules());
   for (let from = 0; from < words.length; from++) {
     const target = from === 0 ? joinedOf(name) : words.slice(from).join("");
-    const applicable = rules.get(target) ?? [];
+    const applicable = rules.get(target);
+    if (applicable === undefined) continue;
     const stem = words.slice(0, from).join("");
     for (const owner of TRANSPARENT.has(stem) ? [stem, ""] : [stem]) {
       const find = (keys: string) =>

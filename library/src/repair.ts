@@ -19,8 +19,6 @@ import {
   watch,
 } from "./links.ts";
 import { attempt, FAILED, isValid, MAX_REFUSALS, type Plan } from "./plan.ts";
-import { canBeMissing, emptyValuesOf } from "./recursion.ts";
-import { WIDENING } from "./schema.ts";
 import { UNNAMED } from "./semantics.ts";
 import { ABSENT, assign, NO_EMPTY, type State } from "./state.ts";
 import { copyDates } from "./validate.ts";
@@ -320,32 +318,12 @@ function asDeclared(row: Field[]): Field[] {
   return row.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
 }
 
-/** What a field is given to be empty, `undefined` when it cannot be. */
-function emptyOf({ drawn }: Field): unknown {
-  const { plan, mode } = drawn!;
-  const { schema } = plan;
-  if (mode !== 0 && canBeMissing(schema)) return ABSENT;
-  return WIDENING.has(schema.type) ? emptyValuesOf(schema)[0] : undefined;
-}
-
-/** One that requires others, one at least, one only: all are filled, or one. */
-function* fill({ free }: Links, { random, write, redraw }: Tools): Edits {
-  const optional = free.filter((field) => emptyOf(field) !== undefined);
-  const start = Math.floor(random() * optional.length);
-  const isEmpty = (field: Field) => kindOf(contentOf(field)) === EMPTY;
-  const change = (filled: readonly Field[]) => {
-    const isEmptied = write(optional, (field) =>
-      filled.includes(field) || isEmpty(field) ? undefined : emptyOf(field),
-    );
-    const isFilled = filled
-      .filter(isEmpty)
-      .map((field) => redraw(field, { filled: true }));
-    return isEmptied || isFilled.includes(true);
-  };
-  if (change(optional)) yield;
-  for (const i of optional.keys()) {
-    if (change([optional[(start + i) % optional.length]!])) yield;
-  }
+/** One that requires the others: none is left empty. */
+function* fill({ free }: Links, { redraw }: Tools): Edits {
+  const filled = free
+    .filter((field) => kindOf(contentOf(field)) === EMPTY)
+    .map((field) => redraw(field, { filled: true }));
+  if (filled.includes(true)) yield;
 }
 
 /** Draws before an item is given up for being like another. */
