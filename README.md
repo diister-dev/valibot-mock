@@ -10,14 +10,15 @@ This package allows you to automatically generate valid test data from [Valibot]
 - 🌍 **Multi-language support**: Uses Faker.js with locale support
 - 🔧 **Configurable**: Customizable options (seed, attempts, sizes)
 - 📦 **Extensive type support**: Wide support for Valibot types (primitives, objects, arrays, unions, etc.)
-- ⚡ **Performant**: Built-in validation with automatic retry
+- 🏷️ **Realistic**: Values follow the names of the fields, and agree with each other
+- ⚡ **Performant**: Each schema is analysed once; [a light entry point](#faster-imports) starts fast
 
 ## 📋 Supported types
 
 ### Primitive types
 - `string`, `number`, `boolean`, `date`, `bigint`, `symbol`, `nan`
 - Pipe support: `minLength`, `maxLength`, `regex`, `minValue`, `maxValue`, `integer`, `email`, `url`, `uuid`, `ip`, `isoTimestamp`, and the other regex-backed actions (`ulid`, `slug`, `isoDate`, …)
-- Any other check is honoured by drawing again until the value passes
+- Any other check is honoured by drawing again until the value passes, then by [adjusting the fields it reads](#checks-that-link-fields)
 
 ### Collection types
 - `array`, `record`, `map`, `set`
@@ -189,8 +190,9 @@ posts.generateMany(3, (index) => ({ id: index + 1 })); // one value per item
 ```
 
 Overrides replace fields of the finished output and are **not validated**. They
-only apply to schemas that produce a plain object. To have a value validated, or
-to reach a nested field, use [`resolve`](#the-resolve-hook).
+only apply to schemas that produce a plain object. To have a value validated,
+taken into account by the fields around it, or to reach a nested field, use
+[`resolve`](#the-resolve-hook).
 
 ## 📖 API
 
@@ -272,6 +274,19 @@ const LineSchema = v.object({
 createMockGenerator(LineSchema).generate(); // { price: 12.5 }
 ```
 
+#### Checks that link fields
+
+A `check`, `partialCheck` or `rawCheck` that links several fields of an object
+or items of an array is met, when it can be, by adjusting the fields it reads:
+a confirmation equal to its password, a start before its end, one field at
+least out of several, a total equal to the sum of its lines, unique ids. What
+`fake()` and `resolve` supply is left as it is: only the other fields are
+adjusted. A check may therefore be called more often than there are attempts.
+
+This works on any schema, whatever its fields are called. Where names are
+recognised, many of these checks pass at once: see
+[Semantic field names](#semantic-field-names).
+
 #### Failures
 
 When no valid value can be produced, `generate()` throws a
@@ -289,13 +304,6 @@ honoured. Generation fails at once, instead of retrying the whole value, when th
 pattern cannot fit `maxLength`, uses an exotic construct such as `\q{…}`, or when
 `maxRegexAttempts` draws all miss it, as with the contradictory `/^(?!a)a$/`.
 Give such a field a `fake()` or answer it from `resolve`.
-
-A `check`, `partialCheck` or `rawCheck` that links several fields of an object
-or items of an array is met, when it can be, by adjusting the fields it reads:
-a confirmation equal to its password, a start before its end, one field at
-least out of several, a total equal to the sum of its lines, unique ids. What
-`fake()` and `resolve` supply is left as it is: only the other fields are
-adjusted. A check may therefore be called more often than there are attempts.
 
 #### Limits
 
@@ -370,7 +378,8 @@ Fields of the same object agree with each other: `fullName`, `email` and
 `username` are made from `firstName` and `lastName`, `slug` from `title`,
 `updatedAt` follows `createdAt`, `endDate` follows `startDate`, `maxPrice` is not
 below `minPrice`, and `total` is `quantity × unitPrice`. `fake()`, `resolve` and
-validations still win, field by field.
+validations still win, field by field, and a check that refuses what a name
+suggests gets other values.
 
 ```ts
 import * as v from "valibot";
@@ -385,7 +394,7 @@ Object.keys(DEFAULT_SEMANTICS);     // the built-in keys for strings
 
 const LineSchema = v.object({ sku: v.string(), price: v.number(), email: v.string() });
 
-// Extend or override it; pass `false` to switch all of this off.
+// Extend or override it; `semantics: false` switches all of this section off.
 createMockGenerator(LineSchema, {
   semantics: {
     sku: (faker) => faker.string.alphanumeric(8).toUpperCase(),
@@ -444,7 +453,8 @@ locales.tr; // Turkish
 locales.th; // Thai
 ```
 
-Any other locale can be imported from `@faker-js/faker`.
+Any other locale can be imported from `@faker-js/faker`. Loading these takes about
+half of the time the package needs to start: see below to do without.
 
 ### Faster imports
 
@@ -480,6 +490,7 @@ createMockGenerator(v.object({ city: v.string() }), {
   instead of being replaced by random data.
 - Overrides given to a schema that does not produce a plain object throw, instead
   of being ignored.
+- A check that links several fields is called with values adjusted to meet it.
 - Every generation failure is a `MockGenerationError`.
 - The `VOID` type is no longer exported.
 
