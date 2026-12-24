@@ -341,6 +341,57 @@ test("a repaired field keeps the meaning of its name", () => {
   }
 });
 
+const cents = (value: number) => Math.round(value * 100);
+
+test("what follows from a repaired field is drawn again", () => {
+  const invoice = v.pipe(
+    v.object({
+      lines: v.pipe(v.array(v.object({ amount: v.number() })), v.minLength(1)),
+      subtotal: v.number(),
+      tax: v.number(),
+      total: v.number(),
+    }),
+    // It does not read the total.
+    v.check(
+      ({ lines, subtotal }) =>
+        cents(total(lines.map((line) => line.amount))) === cents(subtotal),
+    ),
+  );
+  for (const value of draw(invoice, 40)) {
+    assertEquals(cents(value.subtotal + value.tax), cents(value.total));
+  }
+  // Without the names nothing follows, and the check is still met.
+  for (const value of draw(invoice, 40, { semantics: false })) {
+    assert(v.is(invoice, value));
+  }
+
+  const person = v.pipe(
+    v.object({
+      firstName: v.string(),
+      lastName: v.string(),
+      email: v.string(),
+    }),
+    v.check(({ firstName, lastName }) => firstName[0] === lastName[0]),
+  );
+  for (const { firstName, email } of draw(person, 40)) {
+    assertEquals(email[0], firstName.normalize("NFD")[0]);
+  }
+  const resolve: MockGeneratorOptions["resolve"] = ({ path }) =>
+    path === "email" ? "own@x.org" : SKIP;
+  for (const { email } of draw(person, 40, { resolve })) {
+    assertEquals(email, "own@x.org");
+  }
+});
+
+test("a check that no name suits costs their meaning to its fields alone", () => {
+  const schema = v.pipe(
+    v.object({ city: v.string(), age: v.number() }),
+    v.check((input) => input.age > 100),
+  );
+  for (const { city } of draw(schema, 40))
+    assert(/^[^\d]{3,}$/.test(city), city);
+});
+
 test("reading a method of the value draws no field of that name", () => {
   const schema = v.pipe(
     v.objectWithRest({ one: v.string(), two: v.string() }, v.string()),
@@ -366,15 +417,15 @@ test("a hopeless check costs little more than its attempts", () => {
     from: v.date(),
     to: v.date(),
   });
-  // It reads nothing, which takes two calls to know: nothing is edited.
+  // It reads nothing, which takes three calls to know: nothing is edited.
   const blind = v.check<any, string>(() => ++calls === 0, "refused");
-  assertEquals(count(v.pipe(row, blind)), 102);
+  assertEquals(count(v.pipe(row, blind)), 103);
   const reading = v.check<any, string>((value) => {
     calls++;
     return JSON.stringify(value) === "";
   }, "refused");
   // The edits, and as many calls to watch what the check reads.
-  assert(count(v.pipe(row, reading)) <= 310, `${calls} calls`);
+  assert(count(v.pipe(row, reading)) <= 330, `${calls} calls`);
   const rows = v.pipe(v.array(row), v.minLength(8), reading);
-  assert(count(rows) <= 310, `${calls} calls`);
+  assert(count(rows) <= 330, `${calls} calls`);
 });

@@ -120,6 +120,8 @@ export interface Field {
   mode: number;
   /** What it follows from in the holder, which may have changed since. */
   link: Link | null;
+  /** The fields of the holder that follow from it. */
+  followers: () => Field[];
 }
 
 export interface List {
@@ -217,13 +219,11 @@ function fieldsAt(
     const keys = keysUnder(parent.key, semantics);
     const wanted =
       name !== EVERY ? [name] : [...new Set([...names, ...Object.keys(value)])];
-    return wanted.flatMap((one) => {
-      const child = childOf(head, one, value);
-      if (child === undefined) return [];
+    const fieldOf = (one: string, child: AnySchema): Field => {
       const index = names.indexOf(one);
       const key = keys[index] ?? parent.key;
       const isLinked = relations !== null && semantics !== null && index >= 0;
-      const field: Field = {
+      return {
         holder,
         name: one,
         schema: child,
@@ -233,7 +233,18 @@ function fieldsAt(
         key,
         mode: modes[index] ?? 0,
         link: isLinked ? relations.link(index, key, holder) : null,
+        followers: () =>
+          isLinked
+            ? relations
+                .followersOf(one)
+                .map((name) => fieldOf(name, head.entries[name]))
+            : [],
       };
+    };
+    return wanted.flatMap((one) => {
+      const child = childOf(head, one, value);
+      if (child === undefined) return [];
+      const field = fieldOf(one, child);
       const next = holder[one];
       const deeper = isHolder(next)
         ? fieldsAt(child, next, rest, field, lists, state)

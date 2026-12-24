@@ -327,6 +327,8 @@ export interface Relations {
   readonly order: readonly number[];
   /** Whether that is the order they are declared in. */
   readonly isDeclared: boolean;
+  /** Names of the entries that follow from one. */
+  followersOf(name: string): readonly string[];
   /**
    * What an entry has to be given the fields drawn before it, or `null` when
    * nothing links it to them.
@@ -359,6 +361,8 @@ function relate(entries: readonly string[]): Relations | null {
   return {
     order,
     isDeclared: order.every((index, at) => index === at),
+    followersOf: (name) =>
+      entries.filter((_, index) => links[index]?.sources.includes(name)),
     link(index, key, drawn) {
       const link = links[index]!;
       const name = entries[index]!;

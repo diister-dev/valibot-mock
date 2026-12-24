@@ -18,7 +18,15 @@ import {
   sourcesOf,
   watch,
 } from "./links.ts";
-import { attempt, FAILED, isValid, MAX_REFUSALS, type Plan } from "./plan.ts";
+import {
+  attempt,
+  FAILED,
+  ignoringNames,
+  isValid,
+  MAX_REFUSALS,
+  namedDraws,
+  type Plan,
+} from "./plan.ts";
 import { canBeMissing, emptyValuesOf } from "./recursion.ts";
 import { WIDENING } from "./schema.ts";
 import type { Key } from "./semantics.ts";
@@ -51,6 +59,9 @@ export interface Refused {
  * Edits `value`, the refused draw number `drawn` of a plan, until its schema
  * accepts it. What a hook supplied is left as it is. When it returns false,
  * the value is not to be used.
+ *
+ * Before the draws that ignore every name, those of the linked fields alone
+ * are ignored: the check may refuse whatever they suggest.
  */
 export function repair(
   plan: Plan,
@@ -69,9 +80,13 @@ export function repair(
   const isPatient = ++record.refusals <= MAX_PATIENT;
   const first = Math.min(isPatient ? PATIENCE : 1, state.options.maxAttempts);
   const last = first + (record.vain < MAX_VAIN ? MAX_REPAIRS : 1);
-  if (drawn < first || drawn >= last) return false;
+  const isUsual = drawn >= first && drawn < last;
+  if (!isUsual && drawn !== namedDraws(state)) return false;
   const { path, refusal } = state;
-  const repaired = edit(plan, state, key, value, isPatient ? REDRAWS : 1);
+  const strategy: Strategy = isUsual
+    ? (links, tools) => edits(links, tools, isPatient ? REDRAWS : 1)
+    : (links, tools) => drawAnew(links, tools, 2 * REDRAWS, false);
+  const repaired = edit(plan, state, key, value, strategy);
   record.vain = repaired ? 0 : record.vain + 1;
   state.path = path;
   // The error to report is that of the draw, not that of an edit.
@@ -84,7 +99,7 @@ function edit(
   state: State,
   key: Key,
   value: object,
-  redraws: number,
+  strategy: Strategy,
 ): boolean {
   const { path } = state;
   const pipe = itemsOf(plan.schema);
@@ -110,10 +125,17 @@ function edit(
     closer = false;
     state.path = path;
     const links = createLinks(plan, state, key, value, issues[0]!, reads);
-    const undo: (() => void)[] = [];
-    for (const _ of edits(links, state, redraws, undo)) {
+    const changes: Change[] = [];
+    const tools = createTools(plan, state, changes);
+    for (const _ of strategy(links, tools)) {
       if (--left < 0 || ++state.refusals > MAX_REFUSALS) return false;
-      if (isValid(plan, state, value)) return true;
+      if (isValid(plan, state, value)) {
+        const from = changes.length;
+        if (!follow(links, tools, changes)) return true;
+        if (isValid(plan, state, value)) return true;
+        undo(changes, from);
+        return isValid(plan, state, value);
+      }
       const next = issuesOf(state);
       const seen = watch(pipe, next[0], value);
       closer = isCloser(next, seen);
@@ -122,7 +144,7 @@ function edit(
         reads = seen;
         break;
       }
-      while (undo.length > 0) undo.pop()!();
+      undo(changes, 0);
     }
   }
   return false;
@@ -170,22 +192,38 @@ interface Tools {
   random: () => number;
   pick: <T>(from: readonly T[]) => T;
   set: (field: Field, value: unknown) => void;
-  /** Sets a new value, not an empty one if so asked. False: none was found. */
-  redraw: (field: Field, filled?: boolean) => boolean;
+  /**
+   * Sets a new value: not an empty one if it is to be `filled`, and whatever
+   * its name says if it is not to be `named`. False: none was found.
+   */
+  redraw: (
+    field: Field,
+    how?: { filled?: boolean; named?: boolean },
+  ) => boolean;
   resize: (list: List, items: readonly unknown[]) => void;
 }
 
 type Edits = Generator<void, void, void>;
+type Strategy = (links: Links, tools: Tools) => Edits;
 
-/** Every edit worth a try, those that favour no value first. */
-function* edits(
-  links: Links,
+/** One made to the value. */
+interface Change {
+  undo: () => void;
+  /** Not set for a list. */
+  field?: Field;
+}
+
+/** Undoes the latest changes, down to `count` of them. */
+function undo(changes: Change[], count: number): void {
+  while (changes.length > count) changes.pop()!.undo();
+}
+
+function createTools(
+  { compiler }: Plan,
   state: State,
-  redraws: number,
-  undo: (() => void)[],
-): Edits {
+  changes: Change[],
+): Tools {
   const { random } = state;
-  const { compiler } = links.plan;
   const set: Tools["set"] = (field, value) => {
     const { holder, name } = field;
     const old = contentOf(field);
@@ -193,19 +231,20 @@ function* edits(
       if (one === ABSENT) delete holder[name];
       else assign(holder, name, one);
     };
-    undo.push(() => put(old));
+    changes.push({ undo: () => put(old), field });
     put(value);
   };
-  const tools: Tools = {
+  return {
     random,
     pick: (from) => from[Math.floor(random() * from.length)]!,
     set,
-    redraw: (field, filled = false) => {
+    redraw: (field, { filled = false, named = true } = {}) => {
       state.path = field.path;
       const plan = compiler.plan(field.schema, state);
       const mode = filled ? NO_EMPTY : field.mode;
       state.link = field.link;
-      const value = attempt(plan, state, field.key, mode);
+      const draw = () => attempt(plan, state, field.key, mode);
+      const value = named ? draw() : ignoringNames(state, draw);
       state.link = null;
       if (value === FAILED) return false;
       set(field, value);
@@ -213,23 +252,60 @@ function* edits(
     },
     resize: ({ items }, kept) => {
       const old = [...items];
-      undo.push(() => items.splice(0, items.length, ...old));
+      changes.push({ undo: () => items.splice(0, items.length, ...old) });
       items.splice(0, items.length, ...kept);
     },
   };
-  yield* reorder(links, tools);
-  for (let i = 0; i < redraws && links.free.length > 0; i++) {
-    const { named, free } = links;
-    const some =
-      i % 2 === 0 ? free : [tools.pick(named.length > 0 ? named : free)];
-    if (some.every((field) => tools.redraw(field))) yield;
+}
+
+/**
+ * Draws anew what follows from the fields changed and that no check reads: the
+ * total of an amount, the email address of a name. False: there is nothing.
+ */
+function follow(
+  { fields, isFixed }: Links,
+  { redraw }: Tools,
+  changes: Change[],
+): boolean {
+  const { length } = changes;
+  const known = new Set(fields.map(({ path }) => path));
+  // Goes through the changes that it makes too.
+  for (const { field } of changes) {
+    for (const follower of field?.followers() ?? []) {
+      const { path } = follower;
+      if (known.has(path) || isFixed(path)) continue;
+      known.add(path);
+      const content = contentOf(follower);
+      if (kindOf(content) !== EMPTY && !isHolder(content)) redraw(follower);
+    }
   }
+  return changes.length > length;
+}
+
+/** Every edit worth a try, those that favour no value first. */
+function* edits(links: Links, tools: Tools, redraws: number): Edits {
+  yield* reorder(links, tools);
+  yield* drawAnew(links, tools, redraws, true);
   yield* fillOrEmpty(links, tools);
   yield* tellApart(links, tools);
   yield* addUp(links, tools);
   yield* shift(links, tools);
   yield* align(links, tools);
   yield* copy(links, tools);
+}
+
+/** The fields all at once, then one of them, in turn. */
+function* drawAnew(
+  { named, free }: Links,
+  { pick, redraw }: Tools,
+  times: number,
+  isNamed: boolean,
+): Edits {
+  if (free.length === 0) return;
+  for (let i = 0; i < times; i++) {
+    const some = i % 2 === 0 ? free : [pick(named.length > 0 ? named : free)];
+    if (some.every((field) => redraw(field, { named: isNamed }))) yield;
+  }
 }
 
 /** `start <= end`: the same values, sorted. */
@@ -294,7 +370,7 @@ function* fillOrEmpty({ free }: Links, { pick, set, redraw }: Tools): Edits {
   if (optional.length === 0) return;
   const change = (field: Field, filled: boolean) => {
     if (isEmpty(field) !== filled) return false;
-    if (filled) return redraw(field, true);
+    if (filled) return redraw(field, { filled: true });
     set(field, emptyOf(field)[0]);
     return true;
   };

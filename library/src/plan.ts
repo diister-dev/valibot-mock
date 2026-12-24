@@ -176,7 +176,7 @@ function drawChecked(
   mode: number,
 ): unknown {
   const { maxAttempts } = state.options;
-  const named = Math.ceil(maxAttempts / 2);
+  const named = namedDraws(state);
   if (state.nesting++ === 0) state.refusals = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt === MAX_TRUSTED && !isScalar(layoutOf(plan.schema).head)) {
@@ -200,6 +200,11 @@ function drawChecked(
     }
   }
   throw exhausted(plan, state);
+}
+
+/** Refused draws of a value before names are ignored. */
+export function namedDraws({ options }: State): number {
+  return Math.ceil(options.maxAttempts / 2);
 }
 
 /**
