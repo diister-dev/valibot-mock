@@ -12,7 +12,7 @@ import type {
   PersonDefinition,
   PersonEntryDefinition,
 } from "@faker-js/faker";
-import { Faker } from "./faker.ts";
+import type { Faker } from "./faker.ts";
 import { characters, intBetween, pickOne, randomOf } from "./random.ts";
 
 /** Draws a text; `about` is what the faker method takes. */
@@ -154,34 +154,8 @@ function evaluate(
   const data = read(locale);
   // Of a list and a method with the same name, the method is meant.
   if (Array.isArray(data) && read(faker) === undefined) return among(data);
-  // `number.int({"max": 9})`
-  const call = /^(\w+)\.(\w+)\((.*)\)$/.exec(expression);
-  if (call !== null) {
-    const [, group, method, list] = call as unknown as string[];
-    const values = JSON.parse(`[${list}]`);
-    return (faker) => String((faker as any)[group!][method!](...values));
-  }
   const pattern = `{{${expression}}}`;
   return (faker) => faker.helpers.fake(pattern);
-}
-
-/** `format`, each character that `marks` has drawn from the text it gives. */
-function fill(
-  faker: Faker,
-  format: string,
-  marks: Readonly<Record<string, string>>,
-): string {
-  const random = randomOf(faker);
-  let text = "";
-  for (let i = 0; i < format.length; i++) {
-    const character = format[i]!;
-    const alphabet = marks[character];
-    text +=
-      alphabet === undefined
-        ? character
-        : alphabet[Math.floor(random() * alphabet.length)]!;
-  }
-  return text;
 }
 
 const LOWERCASE = "abcdefghijklmnopqrstuvwxyz";
@@ -202,24 +176,14 @@ export const lastName: Draw<Sex> = perLocale(
   },
 );
 
-const prefix: Draw<Sex> = perLocale(
-  (faker, sex) => faker.person.prefix(sex),
-  ({ person }) => bySex(person?.prefix, among),
-);
-
-const middleName: Draw<Sex> = perLocale(
-  (faker, sex) => faker.person.middleName(sex),
-  ({ person }) => bySex(person?.middle_name, among),
-);
-
 interface Person extends Names {
   sex?: Sex;
 }
 
 const PERSON: Placeholders<Person> = {
-  "person.prefix": (faker, person) => prefix(faker, person!.sex),
+  "person.prefix": (faker, person) => faker.person.prefix(person!.sex),
   "person.firstName": (_, person) => person!.firstName!,
-  "person.middleName": (faker, person) => middleName(faker, person!.sex),
+  "person.middleName": (faker, person) => faker.person.middleName(person!.sex),
   "person.lastName": (_, person) => person!.lastName!,
   "person.suffix": (faker) => faker.person.suffix(),
 };
@@ -278,58 +242,59 @@ export const companyName = patterned(
 
 const DIGITS = "0123456789";
 
-const buildingNumber = perLocale(
+/** One of some formats, each character that `marks` has drawn from its text. */
+function formatted(
+  own: Draw,
+  formatsOf: (locale: LocaleDefinition) => string | string[] | null | undefined,
+  marks: Readonly<Record<string, string>>,
+): Draw {
+  return perLocale(own, (locale) => {
+    const known = formatsOf(locale);
+    const formats = listOf(typeof known === "string" ? [known] : known);
+    return (faker) => {
+      const random = randomOf(faker);
+      const format = choose(faker, formats);
+      let text = "";
+      for (let i = 0; i < format.length; i++) {
+        const alphabet = marks[format[i]!];
+        text +=
+          alphabet === undefined
+            ? format[i]!
+            : alphabet[Math.floor(random() * alphabet.length)]!;
+      }
+      return text;
+    };
+  });
+}
+
+const buildingNumber = formatted(
   (faker) => faker.location.buildingNumber(),
-  ({ location }) => {
-    // No number starts with a zero.
-    const formats = listOf(location?.building_number).map((format) =>
+  // No number starts with a zero.
+  ({ location }) =>
+    location?.building_number?.map((format) =>
       format.replace(/#+/g, (run) => `!${run.slice(1)}`),
-    );
-    const marks = { "!": "123456789", "#": DIGITS };
-    return (faker) => fill(faker, choose(faker, formats), marks);
-  },
+    ),
+  { "!": "123456789", "#": DIGITS },
 );
 
-export const zipCode = perLocale(
+export const zipCode = formatted(
   (faker) => faker.location.zipCode(),
-  ({ location }) => {
-    const { postcode } = location!;
-    const formats = listOf(
-      typeof postcode === "string" ? [postcode] : postcode,
-    );
-    // Of a letter or a digit: no locale of faker's has any.
-    if (formats.some((format) => format.includes("*"))) {
-      throw new TypeError("not a format of digits and letters");
-    }
-    const marks = { "#": DIGITS, "?": LOWERCASE.toUpperCase() };
-    return (faker) => fill(faker, choose(faker, formats), marks);
-  },
+  ({ location }) => location?.postcode,
+  { "#": DIGITS, "?": LOWERCASE.toUpperCase() },
 );
 
-export const phoneNumber = perLocale(
+export const phoneNumber = formatted(
   (faker) => faker.phone.number(),
-  ({ phone_number }) => {
-    const formats = listOf(phone_number?.format?.human);
-    const marks = { "!": "23456789", "#": DIGITS };
-    return (faker) => fill(faker, choose(faker, formats), marks);
-  },
+  ({ phone_number }) => phone_number?.format?.human,
+  { "!": "23456789", "#": DIGITS },
 );
 
 const KNOWN: Placeholders<unknown> = {
   "person.firstName": (faker) => firstName(faker),
   "person.lastName": (faker) => lastName(faker),
-  "person.jobDescriptor": perLocale(
-    (faker) => faker.person.jobDescriptor(),
-    ({ person }) => among(person?.job_descriptor),
-  ),
-  "person.jobArea": perLocale(
-    (faker) => faker.person.jobArea(),
-    ({ person }) => among(person?.job_area),
-  ),
-  "person.jobType": perLocale(
-    (faker) => faker.person.jobType(),
-    ({ person }) => among(person?.job_type),
-  ),
+  "person.jobDescriptor": (faker) => faker.person.jobDescriptor(),
+  "person.jobArea": (faker) => faker.person.jobArea(),
+  "person.jobType": (faker) => faker.person.jobType(),
   "location.buildingNumber": buildingNumber,
   "location.street": street,
   "location.city": city,
@@ -361,29 +326,6 @@ export function phrase(faker: Faker, min: number, max: number): string {
 
 export const sentence: Draw = (faker) => `${phrase(faker, 3, 10)}.`;
 
-/** Leaves nothing to chance: its user names all are `<first>.<last>0`. */
-let steady: Faker | undefined;
-/** By character: as many as Unicode has at most. */
-const latin = new Map<string, string>();
-
-/** Faker's transliteration of one character. */
-function toLatin(character: string): string {
-  let text = latin.get(character);
-  if (text === undefined) {
-    steady ??= new Faker({
-      locale: {},
-      randomizer: { next: () => 0, seed: () => {} },
-    });
-    const username = steady.internet.username({
-      firstName: character,
-      lastName: "x",
-    });
-    text = username.slice(0, -".x0".length);
-    latin.set(character, text);
-  }
-  return text;
-}
-
 export const username: Draw<Names> = (faker, names) => {
   const random = randomOf(faker);
   const first = names?.firstName ?? firstName(faker);
@@ -394,10 +336,12 @@ export const username: Draw<Names> = (faker, names) => {
   const kind = Math.floor(random() * (names?.lastName ? 2 : 3));
   const text =
     first + (kind < 2 ? separator + last : "") + (kind !== 1 ? number : "");
-  if (/^[\x21-\x26\x28-\x7e]*$/.test(text)) return text;
-  let ascii = "";
-  for (const character of text.normalize("NFKD")) ascii += toLatin(character);
-  return ascii;
+  if (/^[\w.]*$/.test(text)) return text;
+  const ascii = text.normalize("NFKD").replace(/[\p{M}\s']/gu, "");
+  // Other scripts are left to faker, which knows how to spell them.
+  return /^[\x21-\x7e]*$/.test(ascii)
+    ? ascii
+    : faker.internet.username({ firstName: first, lastName: last });
 };
 
 export const email: Draw<Names> = perLocale(
@@ -420,40 +364,31 @@ export const email: Draw<Names> = perLocale(
   },
 );
 
-/** The words fit for the name of a host; null when one that is not is drawn. */
-function hostParts(
-  data: readonly string[] | null | undefined,
-): (faker: Faker) => string | null {
-  const words = listOf(data).map((_, index) => index);
-  const parts: (string | null)[] = [];
-  return (faker) => {
-    const index = choose(faker, words);
-    let part = parts[index];
-    if (part === undefined) {
-      const slug = faker.helpers.slugify(data![index]!);
-      part = /^[a-z][a-z-]*[a-z]$/i.test(slug) ? slug.toLowerCase() : null;
-      parts[index] = part;
-    }
-    return part;
-  };
-}
-
 export const domainName = perLocale(
   (faker) => faker.internet.domainName(),
   ({ word, lorem, internet }) => {
-    const adjective = hostParts(word?.adjective);
-    const noun = hostParts(word?.noun);
-    const spare = hostParts(lorem?.word);
+    const spare = listOf(lorem?.word);
     const suffix = among(internet?.domain_suffix);
-    // As faker does for want of Latin words, though not from the same draws.
-    const letters = (faker: Faker) => {
-      const random = randomOf(faker);
-      return characters(random, intBetween(random, 4, 8), LOWERCASE);
+    /** By word, null for one not fit for a host. */
+    const slugs = new Map<string, string | null>();
+    const slugOf = (faker: Faker, from: readonly string[]) => {
+      const word = choose(faker, from);
+      let slug = slugs.get(word);
+      if (slug === undefined) {
+        slug = faker.helpers.slugify(word).toLowerCase();
+        if (!/^[a-z][a-z-]*[a-z]$/.test(slug)) slug = null;
+        slugs.set(word, slug);
+      }
+      return slug;
     };
-    const part = (from: typeof spare, faker: Faker) =>
-      from(faker) ?? spare(faker) ?? letters(faker);
+    const part = (from: readonly string[], faker: Faker) =>
+      slugOf(faker, from) ??
+      slugOf(faker, spare) ??
+      // As faker does for want of Latin words, though not from the same draws.
+      characters(randomOf(faker), 6, LOWERCASE);
+    const [adjectives, nouns] = [listOf(word?.adjective), listOf(word?.noun)];
     return (faker) =>
-      `${part(adjective, faker)}-${part(noun, faker)}.${suffix(faker)}`;
+      `${part(adjectives, faker)}-${part(nouns, faker)}.${suffix(faker)}`;
   },
 );
 

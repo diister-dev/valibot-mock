@@ -93,18 +93,7 @@ export function blobLeaf(pipe: Pipe, isFile: boolean): Leaf<Blob> {
     const lastModified = latestInstant(faker) - Math.floor(random() * YEAR);
     return withType(new File([content], name, { type, lastModified }), type);
   };
-  const covered = [
-    ...["blob", "file", "any", "unknown", "mime_type"],
-    ...["size", "min_size", "max_size"],
-  ];
-  return pipe.within(new Set(covered))
-    ? { proven: pipe.known, draw }
-    : drawFrom(
-        [() => ({ draw, live: true })],
-        pipe,
-        20,
-        isFile ? "file" : "blob",
-      );
+  return drawFrom([() => draw], pipe, isFile ? "file" : "blob");
 }
 
 function prose(random: Random, size: number): string {
@@ -132,13 +121,6 @@ type Build = (random: Random, faker: Faker, size: number) => unknown;
 const word = (random: Random) =>
   characters(random, 8, "abcdefghijklmnopqrstuvwxyz");
 
-/** Classes that need an argument, or tell little without one. */
-const BUILDERS = new Map<unknown, Build>([
-  [URL, (_, faker) => new URL(faker.internet.url())],
-  [Promise, () => Promise.resolve()],
-  [DataView, (_, __, size) => new DataView(new ArrayBuffer(size))],
-]);
-
 /** Classes built from a size, or from a message, as are those they extend. */
 const TypedArray = Object.getPrototypeOf(Uint8Array) as Class;
 
@@ -147,8 +129,9 @@ const extendsClass = (candidate: Class, base: unknown) =>
   (typeof base === "function" && candidate.prototype instanceof base);
 
 function builderOf(target: Class): Build {
-  const known = BUILDERS.get(target);
-  if (known) return known;
+  if (extendsClass(target, URL)) {
+    return (_, faker) => new target(faker.internet.url() as never);
+  }
   if (extendsClass(target, TypedArray)) {
     // `new Buffer(size)` is deprecated, and warns.
     const { alloc } = target as { alloc?: (size: number) => unknown };
@@ -158,12 +141,9 @@ function builderOf(target: Class): Build {
         : (size: number) => new target(size as never);
     return (random, _, size) => {
       const array = create(size) as Uint8Array;
-      const wide =
-        array instanceof BigInt64Array || array instanceof BigUint64Array;
-      for (let i = 0; i < array.length; i++) {
-        const byte = intBetween(random, 0, 127);
-        (array as unknown as unknown[])[i] = wide ? BigInt(byte) : byte;
-      }
+      const { buffer, byteOffset, byteLength } = array;
+      const bytes = new Uint8Array(buffer, byteOffset, byteLength);
+      for (let i = 0; i < byteLength; i++) bytes[i] = intBetween(random, 0, 63);
       return array;
     };
   }
@@ -182,20 +162,16 @@ export function instanceLeaf(schema: LeafSchema, pipe: Pipe): Leaf {
   if (reason) return impossible(reason);
   const low = bounds.min === 0 ? Math.min(1, bounds.max) : bounds.min;
   const draw: Draw<unknown> = (random, faker) => {
-    let value: unknown;
     try {
-      value = build(random, faker, intBetween(random, low, bounds.max));
+      return build(random, faker, intBetween(random, low, bounds.max));
     } catch (error) {
       throw new LeafFailure(
         `${name} cannot be built without arguments (${String(error)});` +
           " give the field a fake() or a resolve() hook",
       );
     }
-    return value;
   };
-  return pipe.within(new Set(["any", "unknown"]))
-    ? { proven: pipe.known, draw }
-    : drawFrom([() => ({ draw, live: true })], pipe, 20, `instance of ${name}`);
+  return drawFrom([() => draw], pipe, `instance of ${name}`);
 }
 
 /** Transformations of an array that keep its length. */

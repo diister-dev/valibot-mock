@@ -10,32 +10,25 @@ import {
   listed,
   oneOf,
   type Pipe,
-  planInput,
   readBounds,
   typeOf,
 } from "./leaf-pipe.ts";
-import { intBetween, type Random } from "./random.ts";
+import { intBetween, pickOne, type Random } from "./random.ts";
 import type { PipeItem } from "./schema.ts";
 
-/** Draws of one value before giving up, when draws have to be checked. */
-const ATTEMPTS = 100;
-/** Closed ranges up to this size are listed, so that exclusions cost nothing. */
-const LISTED = 512;
 /** Half of the range drawn from when the schema sets no bound. */
 const USUAL = 1000;
 
 /** Furthest instant a Date can hold, on both sides of 1970. */
 const LAST_INSTANT = 8.64e15;
 
-/** What a value drawn within its limits passes without being checked. */
+/** What a value within its limits passes. */
 const LIMITS = new Set(
   (
     "min_value max_value gt_value lt_value to_min_value to_max_value integer " +
-    "safe_integer finite number date bigint any unknown to_string to_boolean"
+    "finite number date any unknown to_string to_boolean"
   ).split(" "),
 );
-
-const BIGINT_LIMITS = new Set([...LIMITS, "multiple_of"]);
 
 /** Inclusive limits; `undefined`: none on that side. */
 export interface Limits<T> {
@@ -73,6 +66,9 @@ function readLimits<T extends number | bigint>(
   return { min, max };
 }
 
+const isInteger = (items: readonly PipeItem[]) =>
+  items.some(({ type }) => type === "integer" || type === "safe_integer");
+
 /** The limits of a pipe on its input, and whether it accepts a number. */
 export function readNumber(pipe: Pipe) {
   const { input } = pipe;
@@ -80,11 +76,9 @@ export function readNumber(pipe: Pipe) {
   // Judging the usual pipes without running them is several times faster.
   if (!pipe.within(LIMITS)) return { limits, accepts: pipe.accepts };
   const { min = -Infinity, max = Infinity } = limits;
-  const isWhole = input.some(({ type }) => /integer$/.test(type));
+  const isKind = isInteger(input) ? Number.isInteger : Number.isFinite;
   const accepts = (value: unknown) =>
-    (isWhole ? Number.isSafeInteger(value) : Number.isFinite(value)) &&
-    (value as number) >= min &&
-    (value as number) <= max;
+    isKind(value) && (value as number) >= min && (value as number) <= max;
   return { limits, accepts };
 }
 
@@ -151,11 +145,57 @@ function floats(low: number, high: number): Draw<number> {
   };
 }
 
-const isMultiple = (item: PipeItem) => item.type === "multiple_of";
+const INTEGER: PipeItem = { kind: "validation", type: "integer" };
+const atLeast = (requirement: number): PipeItem => ({
+  kind: "validation",
+  type: "min_value",
+  requirement,
+});
 
-/** Whether the pipe rules out values a range cannot leave out by itself. */
-const hasHoles = (items: readonly PipeItem[]) =>
-  items.some(({ type }) => type === "not_value" || type === "not_values");
+/**
+ * What to ask of a number that is written as a text, ever more of it: that a
+ * `digits()` accepts it, then that it has the length the `text` is to have,
+ * unless it is to be `isPadded` with zeros.
+ */
+export function hintsFor(
+  type: string,
+  text: readonly PipeItem[],
+  isPadded = false,
+): readonly PipeItem[][] {
+  if (type === "date") return [[]];
+  const { min, max } = readBounds(text, ["length"]);
+  const natural = [atLeast(isPadded || min < 2 ? 0 : 10 ** (min - 1))];
+  // A number of so many digits lies between two powers of ten.
+  if (max < 16) {
+    const requirement = 10 ** max - 1;
+    natural.push({ kind: "validation", type: "max_value", requirement });
+  }
+  return type === "bigint"
+    ? [[], natural]
+    : [[], [INTEGER], [INTEGER, ...natural]];
+}
+
+/** Bounds that mean the same to a number, a bigint and an instant. */
+const ORDERS = new Set(["min_value", "max_value", "gt_value", "lt_value"]);
+
+/**
+ * What the input can be drawn from, with hints on what it has to be for what
+ * it is converted into to suit: the whole pipe still has to accept the value.
+ */
+function hintedInputs(
+  { inputs, change, rest }: Pipe,
+  from: string,
+): (readonly PipeItem[])[] {
+  let hints: readonly PipeItem[][] = [[]];
+  const type = change && typeOf(change);
+  if (type === "to_string") hints = hintsFor(from, rest);
+  else if (type && ["to_number", "to_bigint", "to_date"].includes(type)) {
+    const later = rest.filter((item) => ORDERS.has(item.type));
+    // Only an integer converts to a bigint.
+    hints = [type === "to_bigint" ? [INTEGER, ...later] : later, []];
+  }
+  return inputs.flatMap((input) => hints.map((hint) => [...input, ...hint]));
+}
 
 export function numberLeaf(pipe: Pipe): Leaf<number> {
   const values = listed(pipe.input);
@@ -165,178 +205,50 @@ export function numberLeaf(pipe: Pipe): Leaf<number> {
       pipe,
     );
   }
-  return readable(pipe, [INTEGER, NATURAL], (hinted) =>
-    planInput(hinted, (items, certain) => planNumber(items, certain, pipe)),
-  );
+  const ways = hintedInputs(pipe, "number").map((items) => () => {
+    return numberWay(items);
+  });
+  return drawFrom(ways, pipe, "number", { met: LIMITS });
 }
 
-const INTEGER: PipeItem = { kind: "validation", type: "integer" };
-const NATURAL: PipeItem = {
-  kind: "validation",
-  type: "min_value",
-  requirement: 0,
-};
+/** The steps that a value has to be a multiple of. */
+const stepsOf = (items: readonly PipeItem[]) =>
+  items
+    .filter(({ type }) => type === "multiple_of")
+    .map(({ requirement }) => requirement);
 
-/**
- * Plans the input, adding `hints` one after the other for as long as what it
- * is written as does not suit: `pipe(number(), toString(), digits())`.
- */
-function readable<T>(
-  pipe: Pipe,
-  hints: readonly PipeItem[],
-  plan: (hinted: Pipe) => Leaf<T>,
-): Leaf<T> {
-  let hinted = withLaterBounds(pipe);
-  const usual = plan(hinted);
-  if (!pipe.change || typeOf(pipe.change) !== "to_string") return usual;
-  const { min, max } = readBounds(pipe.rest, ["length"]);
-  const digits: PipeItem[] = [];
-  // A number of so many digits lies between two powers of ten.
-  if (min > 1 && min < 16) {
-    digits.push({ ...NATURAL, requirement: 10 ** (min - 1) });
-  }
-  if (max < 16) {
-    digits.push({ ...NATURAL, type: "max_value", requirement: 10 ** max - 1 });
-  }
-  let leaf = usual;
-  for (const hint of [...hints.map((one) => [one]), digits]) {
-    if (leaf.impossible === undefined && !leaf.doubtful) return leaf;
-    hinted = { ...hinted, input: [...hinted.input, ...hint] };
-    leaf = plan(hinted);
-  }
-  return leaf.impossible === undefined && !leaf.doubtful ? leaf : usual;
-}
-
-/** Bounds that mean the same to a number, a bigint and an instant. */
-const ORDERS = new Set(["min_value", "max_value", "gt_value", "lt_value"]);
-
-/**
- * Has the input within the bounds set on what it is converted into, as one more
- * thing to try: the whole pipe still has to accept the value.
- */
-function withLaterBounds(pipe: Pipe): Pipe {
-  const { change, rest, input } = pipe;
-  const type = change && typeOf(change);
-  if (type !== "to_number" && type !== "to_bigint" && type !== "to_date") {
-    return pipe;
-  }
-  const hints = rest.filter((item) => ORDERS.has(item.type));
-  // Only an integer converts to a bigint.
-  if (type === "to_bigint") hints.push(INTEGER);
-  return hints.length === 0 ? pipe : { ...pipe, input: [...input, ...hints] };
-}
-
-function planNumber(
-  items: readonly PipeItem[],
-  certain: boolean,
-  pipe: Pipe,
-): Leaf<number> {
-  const limits = readLimits(items, numberBound);
-  const safe = items.some(({ type }) => type === "safe_integer");
-  if (safe) {
-    limits.min = Math.max(limits.min ?? -Infinity, Number.MIN_SAFE_INTEGER);
-    limits.max = Math.min(limits.max ?? Infinity, Number.MAX_SAFE_INTEGER);
-  }
-  const reason = conflict(limits);
-  if (reason) return impossible(reason);
-
-  const integer = safe || items.some(({ type }) => type === "integer");
-  const steps = items
-    .filter(isMultiple)
-    .map(({ requirement }) => Math.abs(Number(requirement)));
+function numberWay(items: readonly PipeItem[]): Draw<number> | string {
+  const { min, max } = readLimits(items, numberBound);
+  const reason = conflict({ min, max });
+  if (reason) return reason;
+  const steps = stepsOf(items).map((step) => Math.abs(Number(step)));
   if (steps.some((step) => !(step > 0 && step < Infinity))) {
-    return impossible("no number is a multiple of 0");
+    return "no number is a multiple of 0";
   }
-  if (integer) steps.push(1);
-  const checked = !certain || !pipe.within(LIMITS);
-  const finish = (draw: Draw<number>): Leaf<number> =>
-    checked
-      ? drawFrom([() => ({ draw })], pipe, ATTEMPTS, "number")
-      : { proven: pipe.known, draw };
-
-  const largest = Math.max(0, ...steps);
-  const common = commonMultiple(steps);
-  // The least absolute value the bounds allow, past which doubles are sparse.
-  const nearest = Math.max(limits.min ?? 0, -(limits.max ?? 0), 0);
-  const usual = Math.max(
-    USUAL,
-    steps.length === 0 ? 0 : 10 * exactStep(common ?? largest, nearest),
-  );
-  const [low, high] = fitWindow(-usual, usual, limits.min, limits.max);
-  if (steps.length === 0) {
-    return finish(floats(low, high));
+  if (isInteger(items)) steps.push(1);
+  // Multiples of the largest step often are multiples of the others.
+  const step = Math.max(0, ...steps);
+  const usual = Math.max(USUAL, 10 * step);
+  const [low, high] = fitWindow(-usual, usual, min, max);
+  if (step === 0) return floats(low, high);
+  if (!Number.isInteger(step * 2 ** 20)) {
+    const values = exactMultiples(step, low, high);
+    return values.length > 0
+      ? (random) => pickOne(random, values)
+      : `no exact multiple of ${step} lies between ${low} and ${high}`;
   }
-  const furthest = Math.max(-low, high);
-  if (
-    common === null ||
-    (largestFactor(common) < LISTED && exactStep(common, furthest) !== common)
-  ) {
-    return oneOf(
-      exactMultiples(largest, low, high),
-      pipe,
-      `no exact multiple of ${largest} lies between ${low} and ${high}`,
-    );
-  }
-  let step = exactStep(common, furthest);
-  // The bounds may lie on both sides of a change of precision.
-  const between = Math.ceil(low / step) > Math.floor(high / step);
-  if (between) step = exactStep(common, nearest);
   const first = Math.ceil(low / step);
   const last = Math.floor(high / step);
   if (first > last) {
-    return impossible(
-      `no ${integer ? "integer" : "multiple"} lies between ${low} and ${high}`,
-    );
-  }
-  if (last - first < LISTED && (between || hasHoles(items))) {
-    const values = Array.from(
-      { length: last - first + 1 },
-      (_, i) => (first + i) * step,
-    );
-    return oneOf(values, pipe);
+    const wanted = step === 1 ? "integer" : `multiple of ${step}`;
+    return `no ${wanted} lies between ${low} and ${high}`;
   }
   // `+ 0` turns -0 into 0.
-  return finish((random) => intBetween(random, first, last) * step + 0);
+  return (random) => intBetween(random, first, last) * step + 0;
 }
 
-/**
- * The smallest doubling of `step` whose multiples are all exact as far as
- * `furthest`: doubles grow further apart, and between two of those that are
- * 128 apart only some are multiples of 3.
- */
-function exactStep(step: number, furthest: number): number {
-  const factor = largestFactor(step);
-  let exact = step;
-  while (factor * exact < furthest) exact *= 2;
-  return exact;
-}
-
-/** The largest odd factor by which `step` multiplies without rounding. */
-function largestFactor(step: number): number {
-  let odd = step;
-  while (!Number.isInteger(odd)) odd *= 2;
-  while (odd % 2 === 0) odd /= 2;
-  return Math.floor(2 ** 53 / odd);
-}
-
-/** The least common multiple, or null when no double holds it exactly. */
-function commonMultiple(steps: readonly number[]): number | null {
-  let scale = 1;
-  while (steps.some((step) => !Number.isInteger(step * scale))) {
-    scale *= 2;
-    if (scale > 2 ** 40) return steps.length === 1 ? steps[0]! : null;
-  }
-  let common = 1n;
-  for (const step of steps) common = leastCommon(common, BigInt(step * scale));
-  if (steps.length === 1) return steps[0]!;
-  return common > 2n ** 53n ? null : Number(common) / scale;
-}
-
-function leastCommon(a: bigint, b: bigint): bigint {
-  let [x, y] = [a, b];
-  while (y > 0n) [x, y] = [y, x % y];
-  return (a / x) * b;
-}
+/** Largest odd factor of the exact multiples of a step. */
+const FACTORS = 999;
 
 /**
  * The multiples of `step` that pass `value % step === 0`. For a step such as
@@ -344,20 +256,15 @@ function leastCommon(a: bigint, b: bigint): bigint {
  * exact: that leaves a small factor times a power of two, and zero.
  */
 function exactMultiples(step: number, low: number, high: number): number[] {
-  const values: number[] = [];
-  const add = (value: number) => {
-    if (value >= low && value <= high) values.push(value);
-  };
-  add(0);
+  const values = [0];
   const furthest = Math.max(-low, high);
-  const factors = Math.min(largestFactor(step), 99);
-  for (let odd = 1; odd <= factors; odd += 2) {
+  for (let odd = 1; odd <= FACTORS; odd += 2) {
+    if ((odd * step) % step !== 0) continue;
     for (let value = odd * step; value <= furthest; value *= 2) {
-      add(value);
-      add(-value);
+      values.push(value, -value);
     }
   }
-  return values;
+  return values.filter((value) => value >= low && value <= high);
 }
 
 function bigintBound(
@@ -382,63 +289,36 @@ export function bigintLeaf(pipe: Pipe): Leaf<bigint> {
       pipe,
     );
   }
-  return readable(pipe, [NATURAL], (hinted) =>
-    planInput(hinted, (items, certain) => planBigint(items, certain, pipe)),
-  );
+  const ways = hintedInputs(pipe, "bigint").map((items) => () => {
+    return bigintWay(items);
+  });
+  return drawFrom(ways, pipe, "bigint");
 }
 
-function planBigint(
-  items: readonly PipeItem[],
-  certain: boolean,
-  pipe: Pipe,
-): Leaf<bigint> {
-  const limits = readLimits(items, bigintBound);
-  const reason = conflict(limits);
-  if (reason) return impossible(reason);
+function bigintWay(items: readonly PipeItem[]): Draw<bigint> | string {
+  const { min, max } = readLimits(items, bigintBound);
+  const reason = conflict({ min, max });
+  if (reason) return reason;
   let step = 1n;
-  for (const { requirement } of items.filter(isMultiple)) {
+  for (const requirement of stepsOf(items)) {
     if (typeof requirement !== "bigint" || requirement === 0n) {
-      return impossible(`no bigint is a multiple of ${String(requirement)}`);
+      return `no bigint is a multiple of ${String(requirement)}`;
     }
-    step = leastCommon(step, requirement < 0n ? -requirement : requirement);
+    const size = requirement < 0n ? -requirement : requirement;
+    if (size > step) step = size;
   }
-  const { min, max } = limits;
   const usual = step > 100n ? 10n * step : BigInt(USUAL);
-  let low = -usual;
-  let high = usual;
-  if (min !== undefined && max !== undefined) [low, high] = [min, max];
-  else if (min !== undefined && min > low) {
-    low = min;
-    if (high < low + usual) high = low + usual;
-  } else if (max !== undefined && max < high) {
-    high = max;
-    if (low > high - usual) low = high - usual;
-  }
+  // As `fitWindow` has it for numbers.
+  const low = min ?? (max !== undefined && max < 0n ? max - usual : -usual);
+  const high = max ?? (low > -usual ? low + usual : usual);
   // Division truncates towards zero.
   const first = low / step + (low > 0n && low % step !== 0n ? 1n : 0n);
   const last = high / step - (high < 0n && high % step !== 0n ? 1n : 0n);
   if (first > last) {
-    return impossible(`no multiple of ${step} lies between ${low} and ${high}`);
+    return `no multiple of ${step} lies between ${low} and ${high}`;
   }
   const width = last - first + 1n;
-  if (width <= BigInt(LISTED) && hasHoles(items)) {
-    const values = Array.from(
-      { length: Number(width) },
-      (_, i) => (first + BigInt(i)) * step,
-    );
-    return oneOf(values, pipe);
-  }
-  const draw: Draw<bigint> = (random) =>
-    (first + bigintBelow(random, width)) * step;
-  // A multiple of the common step is one of every step by construction.
-  const checked =
-    !certain ||
-    !pipe.within(BIGINT_LIMITS) ||
-    // A bound of another type may be infinite, which no bigint is.
-    items.some(({ requirement }) => typeof requirement === "number");
-  return checked
-    ? drawFrom([() => ({ draw })], pipe, ATTEMPTS, "bigint")
-    : { proven: pipe.known, draw };
+  return (random) => (first + bigintBelow(random, width)) * step;
 }
 
 /** A bigint of [0, width), of any width. */
@@ -505,45 +385,26 @@ export function dateLeaf(pipe: Pipe): Leaf<Date> {
         new Date(accepted[Math.floor(random() * accepted.length)]!),
     };
   }
-  return planInput(withLaterBounds(pipe), (items, certain) =>
-    planDate(items, certain, pipe),
-  );
+  const ways = hintedInputs(pipe, "date").map((items) => () => dateWay(items));
+  return drawFrom(ways, pipe, "date", { met: LIMITS });
 }
 
-function planDate(
-  items: readonly PipeItem[],
-  certain: boolean,
-  pipe: Pipe,
-): Leaf<Date> {
-  const limits = readLimits(items, instantBound);
+function dateWay(items: readonly PipeItem[]): Draw<Date> | string {
+  const { min, max } = readLimits(items, instantBound);
   const reason = conflict({
-    min: Math.max(limits.min ?? -LAST_INSTANT, -LAST_INSTANT),
-    max: Math.min(limits.max ?? LAST_INSTANT, LAST_INSTANT),
+    min: Math.max(min ?? -LAST_INSTANT, -LAST_INSTANT),
+    max: Math.min(max ?? LAST_INSTANT, LAST_INSTANT),
   });
-  if (reason) return impossible(reason);
-  const { min, max } = limits;
-  let draw: Draw<Date>;
-  if (min === undefined && max === undefined) {
-    draw = (random, faker) =>
-      new Date(latestInstant(faker) - Math.floor(random() * YEAR));
-  } else {
-    draw = (random, faker) => {
-      let low = min;
-      let high = max;
-      if (low === undefined || high === undefined) {
-        const now = latestInstant(faker);
-        [low, high] = fitWindow(now - YEAR, now, min, max);
-      }
-      return new Date(
-        intBetween(
-          random,
-          Math.max(low, -LAST_INSTANT),
-          Math.min(high, LAST_INSTANT),
-        ),
-      );
-    };
-  }
-  return certain && pipe.within(LIMITS)
-    ? { proven: pipe.known, draw }
-    : drawFrom([() => ({ draw })], pipe, ATTEMPTS, "date");
+  if (reason) return reason;
+  return (random, faker) => {
+    const now = latestInstant(faker);
+    const [low, high] = fitWindow(now - YEAR, now, min, max);
+    return new Date(
+      intBetween(
+        random,
+        Math.max(low, -LAST_INSTANT),
+        Math.min(high, LAST_INSTANT),
+      ),
+    );
+  };
 }

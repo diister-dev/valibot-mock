@@ -1,17 +1,9 @@
 /** Realistic values of the string formats valibot knows by name. */
-
 import { domainName, email, url } from "./fast-values.ts";
-import type { Draw, Way } from "./leaf-pipe.ts";
-import { fitWindow } from "./leaf-pipe.ts";
 import { DAY, MEAN_YEAR, YEAR } from "./dates.ts";
 import { latest, referenceTime } from "./leaf-number.ts";
-import {
-  characters,
-  intBetween,
-  pickOne,
-  type Random,
-  uuid,
-} from "./random.ts";
+import { type Draw, fitWindow, type Pipe, type Way } from "./leaf-pipe.ts";
+import { characters, intBetween, type Random, uuid } from "./random.ts";
 import type { PipeItem } from "./schema.ts";
 
 /** The fixed parts of a text. */
@@ -23,25 +15,19 @@ export interface Parts {
 
 export interface Format {
   /** Draws a value as found in the wild. */
-  realistic: Draw<string>;
-  /** Every realistic value matches the format. */
-  certain?: boolean;
-  /**
-   * Realistic values, some of the shortest and longest that are common: where
-   * none is accepted it is not worth drawing any.
-   */
-  samples: readonly string[];
+  realistic?: Draw<string>;
   /** Fits a realistic value around fixed parts, `word` filling a gap. */
   fit?(value: string, parts: Parts, word: string): string;
   /**
    * Narrower patterns than the format's own, tried in this order when the
    * value also has to fit bounds or another pattern.
    */
-  patterns?: readonly RegExp[];
+  patterns: readonly RegExp[];
+  /** Whether the last digit depends on the others. */
+  isChecksummed?: boolean;
 }
 
-const HOST = "[a-z]+(?:-[a-z]+)?\\.(?:com|net|org|io)";
-const DIGITS = "0123456789";
+const HOST = "[a-z]{3,}(?:-[a-z]+)?\\.(?:com|net|org|io)";
 const HEX = "0123456789abcdef";
 
 /** The host with another end: a suffix, or all that follows a subdomain. */
@@ -84,225 +70,99 @@ function fitUrl(value: string, parts: Parts, word: string): string {
 
 const EMAIL: Format = {
   realistic: (_, faker) => email(faker),
-  samples: ["Una.Rath@yahoo.com", "Clement_Ratke57@hotmail.com"],
   fit: fitEmail,
   patterns: [
-    new RegExp(`^[a-z]+(?:[._][a-z]+)?\\d{0,2}@${HOST}$`),
+    new RegExp(`^[a-z]{3,}(?:[._][a-z]+)?\\d{0,2}@${HOST}$`),
     /^[a-z\d]+@[a-z\d]+\.[a-z]{2,}$/,
   ],
 };
 
-const ipv4: Draw<string> = (random) =>
+const ipv4 = (random: Random) =>
   `${intBetween(random, 1, 255)}.${intBetween(random, 0, 255)}.` +
   `${intBetween(random, 0, 255)}.${intBetween(random, 1, 254)}`;
 
-const ipv6: Draw<string> = (random) => {
-  let text = characters(random, 4, HEX);
-  for (let i = 1; i < 8; i++) text += `:${characters(random, 4, HEX)}`;
-  return text;
-};
+const ipv6 = (random: Random) =>
+  characters(random, 32, HEX).replace(/.{4}(?=.)/g, "$&:");
 
-const SAMPLE_IPV4 = "79.118.189.124";
-const SAMPLE_IPV6 = "1c7b:f881:47ac:614e:37e0:9f38:e28c:a737";
-const SAMPLE_UUID = "1c7bf881-47ac-4614-8e37-e09f38e28ca7";
+/** Of one code point each, and of one or two UTF-16 units. */
+const EMOJI =
+  "⌚⏰⚡⚽⛄⛵✅✨❌⭐😀😂😅😉😍😎🤔🙃🚀🔥🎉🌍🌈🍕🍎🎸🏆💡💎📚🐶🐱🦊🌵";
 
 export const FORMATS: Readonly<Record<string, Format>> = {
   email: EMAIL,
   rfc_email: EMAIL,
   url: {
     realistic: (_, faker) => url(faker),
-    samples: ["https://bad-yogurt.info/", "https://well-lit-carnival.name"],
     fit: fitUrl,
     patterns: [
-      new RegExp(`^https://${HOST}(?:/[a-z\\d]+)*/?$`),
+      new RegExp(
+        `^https://${HOST}(?:/|(?:/[a-z\\d]{3,})+(?:\\.[a-z]{2,4})?)?$`,
+      ),
       /^https?:\/\/[a-z\d]+(?:[.-][a-z\d]+)*(?::\d{2,4})?(?:\/[\w.~%-]*)*(?:\?[\w=&-]*)?(?:#[\w-]*)?$/,
       /^[a-z]+:[\w/.~?#&=:;,@!$'()*+-]+$/,
     ],
   },
   domain: {
     realistic: (_, faker) => domainName(faker),
-    samples: ["sad-barium.com", "talkative-pantyhose.info"],
-    fit: (value, { startsWith, middle, endsWith }, word) =>
-      startsWith +
-      middle +
-      (endsWith === "" || endsWith.startsWith(".")
-        ? endHost(value, endsWith)
-        : word + (/^[a-z\d]/i.test(endsWith) ? "." : "") + endsWith),
-    patterns: [new RegExp(`^${HOST}$`), /^[a-z\d]+(?:\.[a-z\d]+)*\.[a-z]{2,}$/],
+    fit: (value, { startsWith, middle, endsWith }) =>
+      startsWith + middle + endHost(value, endsWith),
+    patterns: [
+      new RegExp(`^${HOST}$`),
+      /^[a-z]{3,}(?:-[a-z]+)?\.[a-z]{2,}$/,
+      /^[a-z]{3,}(?:\.[a-z]{2,}){2,3}$/,
+    ],
   },
   uuid: {
     realistic: uuid,
-    samples: [SAMPLE_UUID],
-    certain: true,
     patterns: [
       /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
       /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/,
     ],
   },
-  ipv4: { realistic: ipv4, samples: [SAMPLE_IPV4], certain: true },
-  ipv6: { realistic: ipv6, samples: [SAMPLE_IPV6], certain: true },
+  ipv4: { realistic: ipv4, patterns: [] },
+  ipv6: { realistic: ipv6, patterns: [] },
   ip: {
-    realistic: (random, faker, path) =>
-      (random() < 0.5 ? ipv4 : ipv6)(random, faker, path),
-    samples: [SAMPLE_IPV4, SAMPLE_IPV6],
-    certain: true,
+    realistic: (random) => (random() < 0.5 ? ipv4 : ipv6)(random),
+    patterns: [],
+  },
+  emoji: {
+    patterns: [
+      new RegExp(`^[${EMOJI}]{1,3}$`, "u"),
+      new RegExp(`^[${EMOJI}]+$`, "u"),
+    ],
+  },
+  credit_card: {
+    patterns: [
+      /^(?:4\d{15}|5[135]\d{14}|2221\d{12}|3[47]\d{13}|6011\d{12}|3528\d{12}|36\d{12}|62\d{14})$/,
+      /^(?:4\d{3}|5[135]\d\d)(?:(?: \d{4}){3}|(?:-\d{4}){3})$/,
+    ],
+    isChecksummed: true,
+  },
+  imei: {
+    patterns: [/^35\d{13}$/, /^(?:\d{15}|\d\d-\d{6}-\d{6}-\d)$/],
+    isChecksummed: true,
+  },
+  isbn: {
+    patterns: [
+      /^(?:97[89]\d{10}|\d{10})$/,
+      /^(?:978-\d-\d\d-\d{6}-\d|\d-\d{3}-\d{5}-\d|978-\d{10})$/,
+    ],
+    isChecksummed: true,
   },
 };
 
-/** What the draws of a checksummed number have to fit. */
-export interface NumberShape {
-  min: number;
-  max: number;
-  startsWith: string;
-  endsWith: string;
-}
-
-/**
- * The layouts of each checksummed number: the digits it may start with and
- * how the others are grouped. The first list is drawn from, the second only
- * when the constraints leave nothing of the first.
- */
-const LAYOUTS: Readonly<Record<string, readonly (readonly string[])[]>> = {
-  credit_card: [
-    [
-      "4###############",
-      "51##############",
-      "53##############",
-      "55##############",
-      "2221############",
-      "34#############",
-      "37#############",
-      "6011############",
-      "3528############",
-      "36############",
-      "62##############",
-    ],
-    [
-      "4############",
-      "4##################",
-      "36#############",
-      "62###############",
-      "62################",
-      "62#################",
-      "4### #### #### ####",
-      "4###-####-####-####",
-      "51## #### #### ####",
-      "51##-####-####-####",
-      "37## ###### #####",
-      "37##-######-#####",
-    ],
-  ],
-  imei: [["35#############"], ["###############", "##-######-######-#"]],
-  isbn: [
-    ["978##########", "979##########", "##########"],
-    ["978-#-##-######-#", "#-###-#####-#", "978-##########", "#########X"],
-  ],
-};
-
-export const isChecksummed = (type: string): boolean => type in LAYOUTS;
-
-/**
- * Ways to draw digits in a layout, then turn one of them until the format's
- * own validation, `isValid`, takes the checksum.
- */
-export function checksummed(
-  type: string,
-  shape: NumberShape,
-  isValid: (value: unknown) => boolean,
-): Way<string>[] {
-  return LAYOUTS[type]!.map((layouts) => () => {
-    const templates = layouts
-      .filter(({ length }) => length >= shape.min && length <= shape.max)
-      .map((layout) => overlay(layout, shape))
-      .filter((template) => template !== null);
-    if (templates.length === 0) {
-      return `no ${type} has the length, start and end asked for`;
-    }
-    return {
-      draw: (random) => solve(random, pickOne(random, templates), isValid),
-    };
-  });
-}
-
-/** Writes the wanted ends over a layout, or returns null if it clashes. */
-function overlay(layout: string, shape: NumberShape): string | null {
-  const { startsWith, endsWith } = shape;
-  const { length } = layout;
-  if (startsWith.length > length || endsWith.length > length) return null;
-  const template = [...layout];
-  const write = (text: string, from: number) =>
-    [...text].every((character, i) => {
-      const at = from + i;
-      const current = template[at]!;
-      const fits =
-        current === character ||
-        (current === "#" && character >= "0" && character <= "9");
-      template[at] = character;
-      return fits;
-    });
-  return write(startsWith, 0) && write(endsWith, length - endsWith.length)
-    ? template.join("")
-    : null;
-}
-
-function solve(
+/** `text`, its last digit turned until the format takes the checksum. */
+export function withChecksum(
+  text: string,
   random: Random,
-  template: string,
-  isValid: (value: unknown) => boolean,
+  accepts: Pipe["accepts"],
 ): string | null {
-  const free = template.lastIndexOf("#");
-  let text = "";
-  for (let i = 0; i < template.length; i++) {
-    const character = template[i]!;
-    text +=
-      character === "#" && i !== free
-        ? pickOne(random, DIGITS_LIST)
-        : character;
-  }
-  if (free < 0) return isValid(text) ? text : null;
-  const head = text.slice(0, free);
-  const tail = text.slice(free + 1);
   const first = intBetween(random, 0, 9);
   for (let i = 0; i < 10; i++) {
-    const candidate = head + DIGITS[(first + i) % 10]! + tail;
-    if (isValid(candidate)) return candidate;
+    const candidate = text.slice(0, -1) + ((first + i) % 10);
+    if (accepts(candidate)) return candidate;
   }
   return null;
-}
-
-const DIGITS_LIST = [...DIGITS];
-
-/** Emoji of one code point each, by the UTF-16 units they take. */
-const NARROW_EMOJI = [..."⌚⏰⚡⚽⛄⛵✅✨❌⭐"];
-const WIDE_EMOJI = [..."😀😂😅😉😍😎🤔🙃🚀🔥🎉🌍🌈🍕🍎🎸🏆💡💎📚🐶🐱🦊🌵"];
-
-export interface EmojiShape {
-  graphemes: { min: number; max: number };
-  length: { min: number; max: number };
-  bytes: { min: number; max: number };
-}
-
-/** A few emoji, often enough of the count, length and bytes asked for. */
-export function emoji(shape: EmojiShape): Draw<string> | null {
-  const { graphemes, length, bytes } = shape;
-  // Each emoji is one grapheme, of 1 unit and 3 bytes or 2 units and 4 bytes.
-  const least = Math.max(
-    1,
-    graphemes.min,
-    Math.ceil(length.min / 2),
-    Math.ceil(bytes.min / 4),
-  );
-  const most = Math.min(graphemes.max, length.max, Math.floor(bytes.max / 3));
-  if (least > most) return null;
-  return (random) => {
-    const count = intBetween(random, least, Math.min(most, least + 2));
-    const narrow = intBetween(random, 0, count);
-    let text = "";
-    for (let i = 0; i < count; i++) {
-      text += pickOne(random, i < narrow ? NARROW_EMOJI : WIDE_EMOJI);
-    }
-    return text;
-  };
 }
 
 /**
@@ -387,35 +247,6 @@ const SCALES: Readonly<Record<string, readonly Scale[]>> = {
 
 export const isChronological = (type: string): boolean => type in SCALES;
 
-/** Whether `text` is on the right side of the bounds of `items`. */
-export type Order = (text: string) => -1 | 0 | 1;
-
-/** Tells where a text stands relative to all the bounds of a pipe. */
-export function readOrder(
-  items: readonly PipeItem[],
-  startsWith: string,
-): Order | null {
-  const above: ((text: string) => boolean)[] = [];
-  const below: ((text: string) => boolean)[] = [];
-  if (startsWith !== "") {
-    above.push((text) => text >= startsWith);
-    below.push((text) => text < startsWith || text.startsWith(startsWith));
-  }
-  for (const { type, requirement } of items) {
-    // Compared as valibot does, whatever the type of the requirement.
-    const bound = requirement as string;
-    if (type === "min_value") above.push((text) => text >= bound);
-    else if (type === "gt_value") above.push((text) => text > bound);
-    else if (type === "max_value") below.push((text) => text <= bound);
-    else if (type === "lt_value") below.push((text) => text < bound);
-  }
-  if (above.length + below.length === 0) return null;
-  return (text) => {
-    if (!above.every((test) => test(text))) return -1;
-    return below.every((test) => test(text)) ? 0 : 1;
-  };
-}
-
 /** The first tick from which `reached` holds, `last + 1` when none does. */
 function search(scale: Scale, reached: (text: string) => boolean): number {
   let low = scale.first;
@@ -429,70 +260,50 @@ function search(scale: Scale, reached: (text: string) => boolean): number {
 }
 
 /**
- * Ways to write a chronological format within `order`, one a layout. With
- * `accepts`, what else the text has to pass, days and weeks are gone through
- * until one does: one in thirty ends with `-01`.
+ * Ways to write a chronological format, one a layout, within the bounds of a
+ * pipe: these compare texts, whatever the type of the requirement. Texts that
+ * share a start follow each other too.
  */
 export function chronological(
   type: string,
-  order: Order | null,
-  accepts: ((text: string) => boolean) | null,
+  items: readonly PipeItem[],
+  startsWith: string,
 ): Way<string>[] {
+  const isBefore = (text: string) =>
+    text < startsWith ||
+    items.some(({ type, requirement }) => {
+      const bound = requirement as string;
+      if (type === "min_value") return !(text >= bound);
+      return type === "gt_value" && !(text > bound);
+    });
+  const isAfter = (text: string) =>
+    (text > startsWith && !text.startsWith(startsWith)) ||
+    items.some(({ type, requirement }) => {
+      const bound = requirement as string;
+      if (type === "max_value") return !(text <= bound);
+      return type === "lt_value" && !(text < bound);
+    });
+  const isBounded =
+    startsWith !== "" || items.some((item) => /_value$/.test(item.type));
   return SCALES[type]!.map((scale) => () => {
     const { first, last, year, write, tickOf } = scale;
     let min: number | undefined;
     let max: number | undefined;
-    if (order) {
-      min = search(scale, (text) => order(text) >= 0);
-      max = search(scale, (text) => order(text) > 0) - 1;
+    if (isBounded) {
+      min = search(scale, (text) => !isBefore(text));
+      max = search(scale, isAfter) - 1;
       if (min > max) return "no date or time lies within the bounds";
       if (min === first) min = undefined;
       if (max === last) max = undefined;
     }
-    const walked = accepts !== null && year <= 366;
-    // The last window gone through in vain, not to do so at every draw.
-    let [emptyLow, emptyHigh] = [NaN, NaN];
-    const writeFrom = (tick: number, low: number, high: number) => {
-      if (!walked) return write(tick);
-      if (low === emptyLow && high === emptyHigh) return null;
-      const span = high - low + 1;
-      const steps = Math.min(span, year + 1);
-      for (let i = 0; i < steps; i++) {
-        const text = write(low + ((tick - low + i) % span));
-        if (accepts(text)) return text;
-      }
-      if (steps === span) [emptyLow, emptyHigh] = [low, high];
-      return null;
-    };
-    if (!tickOf || (min !== undefined && max !== undefined)) {
-      const low = min ?? first;
-      const high = max ?? last;
-      return {
-        draw: (random) => writeFrom(intBetween(random, low, high), low, high),
-      };
-    }
-    return {
-      draw: (random, faker) => {
+    return (random, faker) => {
+      let [low, high] = [first, last];
+      if (tickOf) {
         const now = latest(tickOf(referenceTime(faker)), year, first, last);
-        const usual = fitWindow(now - year, now, min, max);
-        const low = Math.max(first, Math.ceil(usual[0]));
-        const high = Math.min(last, Math.floor(usual[1]));
-        return writeFrom(intBetween(random, low, high), low, high);
-      },
+        [low, high] = fitWindow(now - year, now, min, max);
+      } else [low, high] = [min ?? first, max ?? last];
+      const from = Math.max(first, Math.ceil(low));
+      return write(intBetween(random, from, Math.min(last, Math.floor(high))));
     };
   });
-}
-
-/**
- * Dates within the years of the texts `like` draws: a pattern may ask for years
- * far from the reference date, and knows nothing of the length of months.
- */
-export function inYearsOf(type: string, like: Draw<string>): Draw<string> {
-  const { last, year, write, tickOf } = SCALES[type]![0]!;
-  return (random, faker, path) => {
-    const text = like(random, faker, path);
-    if (text === null || !tickOf) return text;
-    const start = tickOf(Date.parse(`${text.slice(0, 4)}-01-01T00:00:00Z`));
-    return write(Math.min(last, start + intBetween(random, 0, year - 1)));
-  };
 }
