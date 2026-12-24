@@ -39,6 +39,7 @@ import {
   refusedBy,
   type State,
   succeed,
+  supplyOnly,
 } from "./state.ts";
 import { accepts } from "./validate.ts";
 
@@ -298,11 +299,18 @@ function drawParts(
   const faked = parts.filter((part) => getFakeGenerator(part) !== null);
   const others = parts.filter((part) => !faked.includes(part));
   if (faked.length > 0 && others.length > 0) {
-    const values = [
-      drawParts(selectionOf(others, state), selectionOf, state, draw),
-      ...faked.map(draw),
-    ];
-    if (values.every(isPlainObject)) return Object.assign({}, ...values);
+    const drawn = drawParts(
+      selectionOf(others, state),
+      selectionOf,
+      state,
+      draw,
+    );
+    const supplied = faked.map(draw);
+    if ([drawn, ...supplied].every(isPlainObject)) {
+      const fields = Object.assign({}, ...supplied);
+      supplyOnly(state, Object.keys(fields));
+      return { ...(drawn as object), ...fields };
+    }
   }
   // The values of one part may suit the others: the parse tells, and another
   // one is tried when they do not.

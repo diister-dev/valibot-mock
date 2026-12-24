@@ -91,6 +91,14 @@ export class State {
   }
 }
 
+/** Of the value of the current node, a hook supplied those fields only. */
+export function supplyOnly({ path, supplied }: State, names: string[]): void {
+  if (supplied === null) return;
+  supplied.delete(path);
+  for (const name of names)
+    supplied.add(path === "" ? name : `${path}.${name}`);
+}
+
 export function createMemory(): Memory {
   return { failed: new Map(), distrust: false, refused: new Map() };
 }

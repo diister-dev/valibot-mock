@@ -342,6 +342,24 @@ test("what a hook supplies stays, its siblings follow", () => {
   for (const value of values) assertEquals(value.total, 250);
 });
 
+test("fake() on one side of an intersection leaves the other free", () => {
+  const fixed = { a: 5, b: 6 };
+  const schema = v.pipe(
+    v.intersect([
+      v.pipe(
+        v.object({ a: v.number(), b: v.number() }),
+        fake(() => fixed),
+      ),
+      v.object({ c: v.number() }),
+    ]),
+    v.check((input) => input.c === input.a),
+  );
+  for (const value of draw(schema, 40)) {
+    assertEquals(value, { ...fixed, c: 5 });
+  }
+  assertEquals(fixed, { a: 5, b: 6 });
+});
+
 test("hooks that contradict the check fail, and are not overruled", () => {
   const schema = v.pipe(
     v.object({ one: v.string(), two: v.string(), three: v.string() }),

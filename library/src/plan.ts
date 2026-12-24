@@ -194,6 +194,8 @@ function drawChecked(
     if (attempt === MAX_TRUSTED && !isScalar(layoutOf(plan.schema).head)) {
       state.memory.distrust = true;
     }
+    // What hooks supplied to the refused draw.
+    if (state.nesting === 1) state.supplied = null;
     const isRepaired =
       attempt >= patience && budget.barren > 0 && budget.cost > 0;
     if (isRepaired) state.trace ??= createTrace();
