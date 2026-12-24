@@ -266,14 +266,21 @@ function textWays(
 }
 
 function formatWays(named: PipeItem, shape: Shape, pipe: Pipe): Way<string>[] {
-  const { realistic, fit, patterns, isChecksummed } = FORMATS[named.type]!;
+  const { realistic, fit, patterns, isChecksummed, soft } =
+    FORMATS[named.type]!;
   const { parts } = shape;
   const ways: Way<string>[] = [];
   if (realistic) {
     const draw: Draw<string> =
       fit && lengthOf(parts) > 0
-        ? (random, faker, path) =>
-            fit(realistic(random, faker, path)!, parts, faker.lorem.word())
+        ? (random, faker, path) => {
+            const value = realistic(random, faker, path)!;
+            const isFit =
+              value.startsWith(parts.startsWith) &&
+              value.includes(parts.middle) &&
+              value.endsWith(parts.endsWith);
+            return isFit ? value : fit(value, parts, faker.lorem.word());
+          }
         : realistic;
     ways.push(
       () => draw,
@@ -283,6 +290,7 @@ function formatWays(named: PipeItem, shape: Shape, pipe: Pipe): Way<string>[] {
   // The format's own pattern is implied by the narrower ones.
   const others = shape.patterns.filter((regex) => regex !== named.requirement);
   const loose = loosened(shape);
+  loose.soft = Math.max(loose.soft, soft ?? 0);
   for (const narrow of patterns) {
     ways.push(() => {
       const draw = patterned(loose, [narrow, ...others]);

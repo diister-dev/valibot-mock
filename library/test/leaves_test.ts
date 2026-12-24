@@ -524,6 +524,10 @@ test("formats stay realistic when constraints leave room for it", () => {
     [text(v.url(), v.endsWith(".pdf")), RegExp(`^https://${site}/\\w+\\.pdf$`)],
     [text(v.url(), v.includes("/api/")), RegExp(`^https://${site}/api/\\w+$`)],
     [text(v.url(), v.endsWith(".com")), /^https:\/\/[a-z-]+\.com$/],
+    [text(v.url(), v.startsWith("https:")), RegExp(`^https://${site}/?$`)],
+    [text(v.url(), v.includes("https")), RegExp(`^https://${site}/?$`)],
+    [text(v.url(), v.regex(/\.com/)), /^https:\/\/[a-z-]+\.com\/?$/],
+    [text(v.url(), v.includes("github.com")), /^https:\/\/github\.com\/\w+$/],
     [text(v.domain(), v.endsWith(".fr")), /^[a-z-]+\.fr$/],
     [text(v.email(), v.startsWith("bob")), /^bob\.\w+(\.\w+)?@\w+\.com$/],
     [text(v.email(), v.endsWith(".fr")), /@(gmail|yahoo|hotmail)\.fr$/],
@@ -535,6 +539,12 @@ test("formats stay realistic when constraints leave room for it", () => {
       assertMatch(String(value), expected);
     }
   }
+});
+
+test("the url of a site gets a path of its own", () => {
+  const site = /^https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\//;
+  const urls = accepted("video", text(v.url(), v.regex(site)));
+  assert(urls.size > 20, `${urls.size} urls`);
 });
 
 test("a date with a given end is a recent one", () => {
