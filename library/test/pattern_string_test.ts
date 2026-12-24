@@ -489,6 +489,9 @@ test("large counts, deep nesting and long minimums stay cheap", () => {
   const nested = (depth: number) =>
     new RegExp(`^${"(?:a".repeat(depth)}${")".repeat(depth)}$`);
   draws(constraints(/^(?:a|bcd){1000}$/), 5);
+  draws(constraints(/^(?:(?:a|b){100}){60}$/), 5);
+  draws(constraints(/^(?:a|b){8000}$/), 5);
+  draws(constraints(/^(?:ab|cdef){3000}$/), 5);
   draws(constraints(/^(?:a|b){0,4294967295}$/), 5);
   draws(constraints(v.SLUG_REGEX, { minLength: 20_000 }), 2);
   draws(constraints([/[A-Z]/, /[a-z]/, /\d/], { minLength: 5000 }), 2);
@@ -500,6 +503,11 @@ test("large counts, deep nesting and long minimums stay cheap", () => {
   );
   infeasible(constraints(/^a{4294967295}$/, { maxLength: 10 }));
   assert(Date.now() - started < 1000, `too slow: ${Date.now() - started}ms`);
+});
+
+test("what planning may cost is bounded", () => {
+  const costly = constraints(/^(?:ab|cdef){8000}$/, { minLength: 20_000 });
+  assertStringIncludes(infeasible(costly), "too large");
 });
 
 test("a pattern whose matcher backtracks is not matched in vain", () => {

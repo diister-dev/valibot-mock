@@ -50,25 +50,36 @@ export class PatternNode {
   /** Fewest and most units from here on. */
   shortest = 0;
   longest = 0;
+  /** Whether all numbers of units from the fewest to the most will do. */
+  isDense = true;
   /** Decisions about lengths left from here on, to share the length fairly. */
   flexible = 0;
-  /** By number of units left: the options that lead to the end. */
+  // What is worked out about each number of units, from the fewest on.
+  /** Whether some option of a SPLIT leads to the end, and which ones do. */
+  private readonly known: boolean[] = [];
   private readonly viable: (readonly PatternNode[] | undefined)[] = [];
-  /** How many of `left`, `left - width`… units the rest can take. */
+  /** How many of `n`, `n - width`… units what follows a SPAN can take. */
   private readonly sums: number[] = [];
+  private readonly budget: Budget;
 
-  constructor(kind: number, index: number, next?: PatternNode) {
+  constructor(kind: number, index: number, budget: Budget, next?: PatternNode) {
     this.kind = kind;
     this.index = index;
+    this.budget = budget;
     this.next = next ?? this;
     if (next) this.measure(next, 0, 0);
     if (kind === FINISH) this.longest = 0;
+    if (kind === FOUND) this.longest = Number.POSITIVE_INFINITY;
   }
 
   measure(next: PatternNode, min: number, max: number): void {
     this.shortest = next.shortest + min;
     this.longest = next.longest + max;
     this.flexible = next.flexible + (min === max ? 0 : 1);
+    // Otherwise some lengths fall between one count of characters and the next.
+    const isSteady =
+      min === max || next.longest - next.shortest >= this.chars.width - 1;
+    this.isDense = next.isDense && isSteady;
   }
 
   /**
@@ -76,16 +87,22 @@ export class PatternNode {
    * being behind already.
    */
   can(left: number, count = 0): boolean {
-    if (left < 0) return false;
+    if (left < 0 || left > this.longest) return false;
+    if (count === 0) {
+      if (left < this.shortest) return false;
+      if (this.isDense) return true;
+    }
     switch (this.kind) {
-      case END:
-        return left === 0;
-      case FOUND:
-        return true;
-      case SPLIT:
-        return this.optionsFor(left).length > 0;
-      case FINISH:
-        return left === 0 && this.next.can(0);
+      case SPLIT: {
+        const at = left - this.shortest;
+        let known = this.known[at];
+        if (known === undefined) {
+          known = this.options.some((option) => option.can(left));
+          this.known[at] = known;
+          this.pay();
+        }
+        return known;
+      }
       case AHEAD:
         return (
           this.next.can(left) && (this.negate || this.options[0]!.can(left))
@@ -103,26 +120,47 @@ export class PatternNode {
     }
   }
 
+  /** The options of a SPLIT that lead to the end. */
   optionsFor(left: number): readonly PatternNode[] {
-    let options = this.viable[left];
+    const at = left - this.shortest;
+    let options = this.viable[at];
     if (options === undefined) {
       options = this.options.filter((option) => option.can(left));
-      this.viable[left] = options;
+      if (options.length === this.options.length) options = this.options;
+      this.viable[at] = options;
     }
     return options;
   }
 
   private sum(left: number): number {
+    const { next, sums } = this;
     const { width } = this.chars;
-    for (let n = this.sums.length; n <= left; n++) {
-      const before = n < width ? 0 : this.sums[n - width]!;
-      this.sums[n] = before + (this.next.can(n) ? 1 : 0);
+    const { shortest, longest } = next;
+    // Beyond what the rest can take, there is nothing more to count.
+    const beyond = Math.max(0, Math.ceil((left - longest) / width));
+    const at = left - beyond * width - shortest;
+    for (let n = sums.length; n <= at; n++) {
+      const before = n < width ? 0 : sums[n - width]!;
+      sums[n] = before + (next.can(shortest + n) ? 1 : 0);
+      this.pay();
     }
-    return left < 0 ? 0 : this.sums[left]!;
+    return at < 0 ? 0 : sums[at]!;
+  }
+
+  private pay(): void {
+    if (--this.budget.left < 0) throw new UnsupportedPattern("it is too large");
   }
 }
 
+/** Numbers that the nodes of a graph may still keep: some 8 bytes each. */
+interface Budget {
+  left: number;
+}
+
+const MAX_KEPT = 1_000_000;
 const MAX_NODES = 200_000;
+/** Nodes that calls can follow one after another without harm. */
+const DEEP = 1000;
 /** Repetitions of a group beyond this many optional ones are not counted. */
 const MAX_COUNTED = 100;
 
@@ -176,12 +214,17 @@ export class GraphBuilder {
   private readonly found: PatternNode;
   /** Anything up to the end. */
   readonly rest: PatternNode;
-  size = 0;
+  private readonly nodes: PatternNode[] = [];
+  private readonly budget: Budget = { left: MAX_KEPT };
+  /** For how many units beyond their fewest all nodes are worked out. */
+  private prepared = 0;
   /**
    * True while every walk to the end gives a match, so that running the regex
    * on it would be wasted.
    */
   exact = true;
+  /** True while a walk only has lengths to mind: no way can turn out wrong. */
+  isPlain = true;
   /** True while all characters are usual: a condition as wide is not followed. */
   usual = true;
   /** True once a pattern was found free to go on beyond what it describes. */
@@ -196,10 +239,30 @@ export class GraphBuilder {
   }
 
   private node(kind: number, next?: PatternNode): PatternNode {
-    if (++this.size > MAX_NODES) {
+    const { nodes } = this;
+    if (nodes.length === MAX_NODES) {
       throw new UnsupportedPattern("it is too large");
     }
-    return new PatternNode(kind, this.size, next);
+    const node = new PatternNode(kind, nodes.length + 1, this.budget, next);
+    nodes.push(node);
+    return node;
+  }
+
+  /** The most units beyond the fewest that are worth working out. */
+  get room(): number {
+    return Math.floor(MAX_KEPT / 2 / this.nodes.length);
+  }
+
+  /**
+   * Works out what can take up to `extra` units beyond the fewest, from the
+   * end of the graph to its start: `can` would otherwise call itself once for
+   * every node on the way.
+   */
+  prepare(start: PatternNode, extra: number): void {
+    if (start.isDense || this.nodes.length < DEEP) return;
+    for (; this.prepared <= extra; this.prepared++) {
+      for (const node of this.nodes) node.can(node.shortest + this.prepared);
+    }
   }
 
   span(chars: CharClass, min: number, max: number, next: PatternNode) {
@@ -222,7 +285,10 @@ export class GraphBuilder {
     node.options = options;
     node.shortest = Number.POSITIVE_INFINITY;
     node.longest = Number.NEGATIVE_INFINITY;
-    for (const { shortest, longest, flexible } of options) {
+    for (const option of [...options].sort((a, b) => a.shortest - b.shortest)) {
+      const { shortest, longest, flexible, isDense } = option;
+      const isNext = node.longest < 0 || shortest <= node.longest + 1;
+      node.isDense &&= isDense && isNext;
       node.shortest = Math.min(node.shortest, shortest);
       node.longest = Math.max(node.longest, longest);
       node.flexible = Math.max(node.flexible, flexible);
@@ -234,6 +300,7 @@ export class GraphBuilder {
     const node = this.node(AHEAD, next);
     node.options = [body];
     node.negate = negate;
+    node.isDense &&= negate;
     return node;
   }
 
@@ -364,6 +431,7 @@ export class GraphBuilder {
       const loop = this.node(SPLIT, next);
       loop.longest = Number.POSITIVE_INFINITY;
       loop.flexible++;
+      loop.isDense = false;
       const again = copy(loop);
       loop.options = [again, next];
       return min === 0 ? loop : this.times(min - 1, copy, again);
@@ -388,18 +456,27 @@ export class GraphBuilder {
     next: PatternNode,
     flags: string,
   ): PatternNode {
+    const { parent } = node;
+    const isFirst =
+      parent.type === "Alternative" &&
+      parent.parent.type === "Pattern" &&
+      parent.elements[0] === node;
     if (node.kind === "start" || node.kind === "end") {
       // With `m` it also holds next to a line break: left to the final check.
       if (flags.includes("m")) {
         this.exact = false;
         return next;
       }
-      if (node.kind === "start") return this.node(START, next);
+      if (node.kind === "start") {
+        this.isPlain &&= isFirst;
+        return this.node(START, next);
+      }
       // What may follow the end of the text is left to the final check too.
       if (next !== this.end && next !== this.rest) this.exact = false;
       return this.node(FINISH, next);
     }
     this.exact = false;
+    this.isPlain = false;
     if (node.kind === "word") {
       const boundary = this.node(BOUNDARY, next);
       boundary.negate = node.negate;
@@ -415,11 +492,6 @@ export class GraphBuilder {
       return boundary;
     }
     if (node.kind === "lookbehind") {
-      const { parent } = node;
-      const isFirst =
-        parent.type === "Alternative" &&
-        parent.parent.type === "Pattern" &&
-        parent.elements[0] === node;
       // What must come before the whole pattern is as good as a part of it.
       if (isFirst && !node.negate) {
         return this.alternatives(node.alternatives, next, flags);

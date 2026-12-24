@@ -147,6 +147,7 @@ const anchors = ({ alternatives }: Parsed): number =>
 
 /** The graph of all the constraints. */
 interface Layout {
+  readonly builder: GraphBuilder;
   readonly walker: Walker;
   readonly start: PatternNode;
   /** What follows the conditions: the pattern that shapes the string. */
@@ -257,11 +258,16 @@ class Planner {
   /** Puts all the constraints in one graph, `fills` as for a pattern. */
   private layOut(fills: boolean): Layout {
     const builder = new GraphBuilder();
-    const graphs = this.patterns.map((parsed) =>
-      parsed.groups.length === 0
-        ? builder.pattern(parsed.alternatives, parsed.flags, fills)
-        : this.bindGroups(builder, parsed, fills),
-    );
+    // Conditions are not walked: only the shape has to be plain.
+    let isPlain: boolean | undefined;
+    const graphs = this.patterns.map((parsed) => {
+      const graph =
+        parsed.groups.length === 0
+          ? builder.pattern(parsed.alternatives, parsed.flags, fills)
+          : this.bindGroups(builder, parsed, fills);
+      isPlain ??= builder.isPlain;
+      return graph;
+    });
     const [shape = builder.rest, ...conditions] = graphs;
     let start = shape;
     for (let node of conditions) {
@@ -273,7 +279,8 @@ class Planner {
       start = builder.ahead(node, false, start);
     }
     return {
-      walker: new Walker(start),
+      builder,
+      walker: new Walker(start, isPlain),
       start,
       shape,
       exact: builder.exact && (builder.usual || conditions.length === 0),
@@ -351,20 +358,25 @@ class Planner {
    * Lengths that suit each constraint, up to the soft maximum when it allows
    * any. Every branch has its own: `[a-f\d]{32}|[a-f\d]{64}` should yield both.
    */
-  private windowFrom({ start, shape }: Layout, from: number): number[] {
+  private windowFrom(
+    { builder, start, shape }: Layout,
+    from: number,
+  ): number[] {
     const lengths = new Set<number>();
+    const { room } = builder;
     const furthest = Math.min(
       this.max,
-      Math.max(from, this.needed) + SCANNED,
+      Math.max(from, this.needed) + Math.min(room, SCANNED),
       start.longest,
     );
     for (const branch of branchesOf(shape)) {
       const last = Math.min(furthest, branch.longest);
       let cap: number | undefined;
-      // From zero, for each length to rest on shorter ones worked out before.
-      for (let n = 0; n <= (cap ?? last); n++) {
+      // From the shortest, for each to rest on what is known of shorter ones.
+      for (let n = start.shortest; n <= (cap ?? last); n++) {
+        builder.prepare(start, n - start.shortest);
         if (!start.can(n) || !branch.can(n) || n < from) continue;
-        cap ??= this.cap(n);
+        cap ??= Math.min(this.cap(n), n + room);
         lengths.add(n);
       }
     }

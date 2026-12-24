@@ -31,6 +31,7 @@ export class Walker {
   /** Whether the last walk tried everything: another would fail as well. */
   isThorough = true;
   private readonly start: PatternNode;
+  private readonly isPlain: boolean;
   /** Where nothing but the graph itself has a say. */
   private free = new State();
   private random: Random = () => 0;
@@ -38,8 +39,10 @@ export class Walker {
   /** Points of the current walk from which there is no way to the end. */
   private readonly dead = new Set<string>();
 
-  constructor(start: PatternNode) {
+  /** With `isPlain`, only what is pending can make a way turn out wrong. */
+  constructor(start: PatternNode, isPlain = false) {
     this.start = start;
+    this.isPlain = isPlain;
   }
 
   /** A text of `size` units, or null when no way was found. */
@@ -67,24 +70,30 @@ export class Walker {
     let state = given;
     let text = drawn;
     for (;;) {
-      if (--this.work < 0) return null;
+      const isSure = this.isPlain && state.isFree;
+      if (!isSure && --this.work < 0) return null;
       switch (node.kind) {
         case END:
           return left === 0 ? text : null;
         case SPAN:
           if (node.min !== node.max || !state.isFree) {
             const stop = this.stopOf(node, left);
-            return this.spell(node, 0, stop, left, state, text);
+            if (!isSure) {
+              return this.spell(node, 0, stop, left, state, text);
+            }
+            text += this.fill(node.chars, (left - stop) / node.chars.width);
+            left = stop;
+            break;
           }
           text += this.fill(node.chars, node.min);
           left -= node.min * node.chars.width;
           break;
         case SPLIT: {
           const options = node.optionsFor(left);
-          if (options.length > 1) {
+          if (options.length > 1 && !isSure) {
             return this.choose(node, options, left, state, text);
           }
-          node = options[0]!;
+          node = pickOne(this.random, options);
           continue;
         }
         case START:
