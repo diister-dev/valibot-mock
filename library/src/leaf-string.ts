@@ -197,7 +197,7 @@ function readShape(items: readonly PipeItem[], soft: number): Shape {
   return {
     min,
     max,
-    soft: Math.max(soft, lengthOf(parts) + ROOM),
+    soft: Math.max(soft, lengthOf(parts) + Math.min(soft, ROOM)),
     bytes: readBounds(items, ["bytes"]),
     graphemes: readBounds(items, ["graphemes"]),
     words: readBounds(items, ["words"]),
