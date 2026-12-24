@@ -173,6 +173,16 @@ test("what is not a function is refused as a generator at once", () => {
     TypeError,
     'Invalid option "semantics": expected a function for "city", received string',
   );
+  for (const [name, options] of [
+    ["semantics", { semantics: true }],
+    ["resolve", { resolve: 3 }],
+  ] as [string, never][]) {
+    assertThrows(
+      () => createMockGenerator(v.string(), options),
+      TypeError,
+      `Invalid option "${name}": expected`,
+    );
+  }
 });
 
 function generatorOf({ schema, options }: Failure) {

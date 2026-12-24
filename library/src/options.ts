@@ -29,14 +29,29 @@ export function resolveOptions(options: MockGeneratorOptions): ResolvedOptions {
     maxAttempts: readAttempts(options, "maxAttempts", 100),
     optionalProbability: readProbability(options),
     semantics: readSemantics(options),
-    resolve: options.resolve ?? null,
+    resolve: readHook(options),
   };
+}
+
+function readHook({
+  resolve,
+}: MockGeneratorOptions): ResolvedOptions["resolve"] {
+  if (resolve === undefined || resolve === null) return null;
+  if (typeof resolve === "function") return resolve;
+  throw new TypeError(
+    `Invalid option "resolve": expected a function, received ${typeof resolve}`,
+  );
 }
 
 function readSemantics({
   semantics = {},
 }: MockGeneratorOptions): SemanticTable | null {
   if (semantics === false) return null;
+  if (typeof semantics !== "object" || semantics === null) {
+    throw new TypeError(
+      `Invalid option "semantics": expected false or an object, received ${String(semantics)}`,
+    );
+  }
   for (const [key, generator] of Object.entries(semantics)) {
     if (generator !== undefined && typeof generator !== "function") {
       throw new TypeError(
