@@ -14,7 +14,7 @@ import {
   typeOf,
 } from "./leaf-pipe.ts";
 import { intBetween, pickOne, type Random } from "./random.ts";
-import type { PipeItem } from "./schema.ts";
+import { type PipeItem, setOf } from "./schema.ts";
 
 /** Half of the range drawn from when the schema sets no bound. */
 const USUAL = 1000;
@@ -23,11 +23,9 @@ const USUAL = 1000;
 const LAST_INSTANT = 8.64e15;
 
 /** What a value within its limits passes. */
-const LIMITS = new Set(
-  (
-    "min_value max_value gt_value lt_value to_min_value to_max_value integer " +
-    "finite number date any unknown to_string to_boolean"
-  ).split(" "),
+const LIMITS = setOf(
+  "min_value max_value gt_value lt_value to_min_value to_max_value integer " +
+    "finite number date any unknown to_string to_boolean",
 );
 
 /** Inclusive limits; `undefined`: none on that side. */
@@ -176,7 +174,7 @@ export function hintsFor(
 }
 
 /** Bounds that mean the same to a number, a bigint and an instant. */
-const ORDERS = new Set(["min_value", "max_value", "gt_value", "lt_value"]);
+export const ORDERS = setOf("min_value max_value gt_value lt_value");
 
 /**
  * What the input can be drawn from, with hints on what it has to be for what

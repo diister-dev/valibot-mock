@@ -24,10 +24,10 @@ import {
   type Parts,
   withChecksum,
 } from "./leaf-formats.ts";
-import { hintsFor } from "./leaf-number.ts";
+import { hintsFor, ORDERS } from "./leaf-number.ts";
 import { planString } from "./pattern-string.ts";
 import { characters, intBetween, pickOne } from "./random.ts";
-import type { PipeItem } from "./schema.ts";
+import { type PipeItem, setOf } from "./schema.ts";
 import type { SemanticKind } from "./semantic-ranges.ts";
 
 /** Compiles the schema a string is converted into, given what follows it. */
@@ -50,12 +50,10 @@ interface Shape {
 }
 
 /** What free text of an allowed length meets, one byte a character. */
-const SIZES = new Set(
-  (
-    "string any unknown length min_length max_length non_empty empty bytes " +
+const SIZES = setOf(
+  "string any unknown length min_length max_length non_empty empty bytes " +
     "min_bytes max_bytes graphemes min_graphemes max_graphemes trim " +
-    "trim_start trim_end normalize to_lower_case to_upper_case"
-  ).split(" "),
+    "trim_start trim_end normalize to_lower_case to_upper_case",
 );
 
 /** Constraints a value found from the name of the field can be tried against. */
@@ -63,8 +61,6 @@ const LENGTHS = new Set([
   ...SIZES,
   ...["not_length", "not_bytes", "not_graphemes"],
 ]);
-
-const ORDERS = new Set(["min_value", "max_value", "gt_value", "lt_value"]);
 
 /** Formats of which a name can tell more. */
 const NAMED = new Set<string>([
@@ -76,21 +72,17 @@ const NAMED = new Set<string>([
 ] satisfies SemanticKind[]);
 
 /** What `planString` checks on every string it returns. */
-const MATCHED = new Set(
-  (
-    "string any unknown regex length min_length max_length non_empty empty " +
+const MATCHED = setOf(
+  "string any unknown regex length min_length max_length non_empty empty " +
     "starts_with ends_with includes excludes base64 bic cuid2 decimal digits " +
     "hash hex_color hexadecimal isrc jws_compact mac mac48 mac64 nanoid " +
-    "octal slug ulid"
-  ).split(" "),
+    "octal slug ulid",
 );
 
 /** Formats whose realistic values are right by construction. */
-const BUILT = new Set(
-  (
-    "uuid ip ipv4 ipv6 iso_date iso_date_time iso_date_time_second " +
-    "iso_timestamp iso_time iso_time_second iso_week"
-  ).split(" "),
+const BUILT = setOf(
+  "uuid ip ipv4 ipv6 iso_date iso_date_time iso_date_time_second " +
+    "iso_timestamp iso_time iso_time_second iso_week",
 );
 
 /** Draws of a string no pattern describes, which cost next to nothing. */

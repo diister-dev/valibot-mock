@@ -5,7 +5,7 @@
 import { english, Faker } from "./faker.ts";
 import type { Limits } from "./leaf-number.ts";
 import { fixedRandom, type Random } from "./random.ts";
-import type { PipeItem } from "./schema.ts";
+import { isInert, isScalar, type PipeItem, setOf } from "./schema.ts";
 import type { SemanticKind } from "./semantic-ranges.ts";
 
 /** A schema node, read for the fields its type defines. */
@@ -60,9 +60,8 @@ export class LeafFailure extends Error {
 }
 
 /** Validations of scalars whose verdict depends on the value alone. */
-const VALIDATIONS = new Set(
-  (
-    "base64 bic bytes credit_card cuid2 decimal digits domain email emoji " +
+const VALIDATIONS = setOf(
+  "base64 bic bytes credit_card cuid2 decimal digits domain email emoji " +
     "empty ends_with excludes finite graphemes gt_value hash hex_color " +
     "hexadecimal imei includes integer ip ipv4 ipv6 isbn iso_date " +
     "iso_date_time iso_date_time_second iso_time iso_time_second " +
@@ -72,39 +71,23 @@ const VALIDATIONS = new Set(
     "min_words multiple_of nanoid non_empty not_bytes not_graphemes " +
     "not_length not_size not_value not_values not_words octal regex " +
     "rfc_email safe_integer size slug starts_with ulid url uuid value values " +
-    "words"
-  ).split(" "),
+    "words",
 );
-
-/** Schemas that accept or refuse a value and return it unchanged. */
-const SCALARS = new Set(
-  (
-    "any bigint blob boolean date enum file function instance literal nan " +
-    "null number picklist promise string symbol undefined unknown void"
-  ).split(" "),
-);
-
-/** Transformations that return the value they are given. */
-const IDENTITIES = new Set(["brand", "flavor", "readonly", "args", "returns"]);
 
 /**
  * Transformations with values they leave alone: drawing one of those, what
  * comes later in the pipe still constrains the input.
  */
-const FOLDS = new Set(
-  (
-    "trim trim_start trim_end to_lower_case to_upper_case normalize " +
+const FOLDS = setOf(
+  "trim trim_start trim_end to_lower_case to_upper_case normalize " +
     "to_camel_case to_kebab_case to_snake_case to_pascal_case to_min_value " +
-    "to_max_value"
-  ).split(" "),
+    "to_max_value",
 );
 
 /** Transformations into another type whose result can be computed here. */
-const CONVERSIONS = new Set(
-  (
-    "to_number to_bigint to_date to_boolean to_string parse_boolean " +
-    "parse_json stringify_json"
-  ).split(" "),
+const CONVERSIONS = setOf(
+  "to_number to_bigint to_date to_boolean to_string parse_boolean " +
+    "parse_json stringify_json",
 );
 
 export type Role =
@@ -147,9 +130,9 @@ export function roleOf(item: PipeItem): Role {
         : "unknown";
     case "schema":
       if (type === "custom") return "unknown";
-      return SCALARS.has(type) ? "constraint" : "opaque";
+      return isScalar(item) ? "constraint" : "opaque";
     case "transformation":
-      if (IDENTITIES.has(type)) return "constraint";
+      if (isInert(item)) return "constraint";
       if (FOLDS.has(type)) return "fold";
       // A reviver, a replacer: the caller's code decides.
       if (CONVERSIONS.has(type))
@@ -228,7 +211,7 @@ export function readPipe(items: readonly PipeItem[]): Pipe {
     }
     if (role === "unknown") known = false;
     else if (typeof item["~run"] === "function") {
-      if (!IDENTITIES.has(item.type)) {
+      if (!isInert(item)) {
         judges.push(item as unknown as { "~run": Run });
         // The same type asks something else of what a conversion returned.
         judged.push(
