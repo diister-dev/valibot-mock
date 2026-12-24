@@ -3,8 +3,9 @@
  * function, but it can be watched: the fields it reads are the ones that
  * decide of its answer.
  */
-import type { Drawn } from "./plan.ts";
+import type { Plan } from "./plan.ts";
 import { type AnySchema, layoutOf, type PipeItem } from "./schema.ts";
+import type { Key } from "./semantics.ts";
 import { isPlainObject, type State } from "./state.ts";
 
 /** The part of valibot's issues that is read here. */
@@ -35,6 +36,32 @@ export function stageOf(
   issue: Issue | undefined,
 ): number {
   return issue === undefined ? -1 : pipe.findIndex(isSource(issue));
+}
+
+/** How the value of a node was drawn, for it to be drawn again. */
+export interface Drawn {
+  readonly plan: Plan;
+  readonly key: Key;
+  readonly mode: number;
+}
+
+/** How a value was drawn. */
+export interface Trace {
+  /** By path. A refused draw, or another option, may have left some. */
+  drawn: Map<string, Drawn>;
+  /** The entries that an object was drawn without. */
+  omitted: Map<object, Set<string>>;
+}
+
+export const createTrace = (): Trace => ({
+  drawn: new Map(),
+  omitted: new Map(),
+});
+
+export function omit({ omitted }: Trace, holder: object, name: string): void {
+  const names = omitted.get(holder);
+  if (names === undefined) omitted.set(holder, new Set([name]));
+  else names.add(name);
 }
 
 /** Stands for every index of an array, or every key of an object. */
@@ -136,32 +163,37 @@ export interface Links {
 }
 
 export function createLinks(
-  { path, trace, supplied }: State,
+  { path, supplied }: State,
+  { drawn, omitted }: Trace,
   value: object,
   issue: Issue,
   reads: readonly Keys[],
 ): Links {
   const lists = new Map<unknown[], string>();
+  /** The keys of a holder, those left out included. */
+  const namesIn = (holder: object): string[] => [
+    ...Object.keys(holder),
+    ...[...(omitted.get(holder) ?? [])].filter(
+      (name) => !Object.hasOwn(holder, name),
+    ),
+  ];
   const fieldOf = (parent: Holder, name: string): Field => {
     const { holder, path: within } = parent;
     const path = below(within) + name;
     const step = Array.isArray(holder) ? EVERY : name;
     const pattern = `${parent.pattern}.${step}`;
-    return { holder, name, path, within, pattern, drawn: trace!.get(path) };
+    return { holder, name, path, within, pattern, drawn: drawn.get(path) };
   };
   /** The deepest fields on the way of the keys. */
   const follow = (parent: Holder, [name, ...rest]: Keys): Field[] => {
     if (name === undefined) return [];
     const { holder } = parent;
     if (Array.isArray(holder)) lists.set(holder, parent.path);
-    const names = name === EVERY ? namesIn(parent, trace!) : [name];
+    const known = namesIn(holder);
+    // The others are methods, the length of an array, keys of other options.
+    const names = name === EVERY ? known : known.includes(name) ? [name] : [];
     return names.flatMap((one) => {
       const field = fieldOf(parent, one);
-      // The others are methods, and the length of an array.
-      const isKey = Array.isArray(holder)
-        ? Number(one) < holder.length
-        : field.drawn !== undefined || Object.hasOwn(holder, one);
-      if (!isKey) return [];
       const next = holder[one];
       const deeper = isHolder(next)
         ? follow({ ...field, holder: next as Field["holder"] }, rest)
@@ -197,7 +229,7 @@ export function createLinks(
     isFixed,
     followersOf: (field) => {
       const parent = { holder: field.holder, path: field.within, pattern: "" };
-      return namesIn(parent, trace!)
+      return namesIn(field.holder)
         .map((name) => fieldOf(parent, name))
         .filter(
           ({ path, drawn }) =>
@@ -210,21 +242,6 @@ export function createLinks(
 type Holder = Pick<Field, "holder" | "path" | "pattern">;
 
 const below = (path: string) => (path === "" ? "" : `${path}.`);
-
-/** The keys of a holder, those left out included. */
-function namesIn(
-  { holder, path }: Holder,
-  trace: ReadonlyMap<string, Drawn>,
-): string[] {
-  const names = Object.keys(holder);
-  if (Array.isArray(holder)) return names;
-  const start = below(path);
-  for (const one of trace.keys()) {
-    const name = one.slice(start.length);
-    if (one.startsWith(start) && /^[^.]+$/.test(name)) names.push(name);
-  }
-  return [...new Set(names)];
-}
 
 /** The paths of what holds the node at `path`, the root as an empty one. */
 export function above(path: string): string[] {

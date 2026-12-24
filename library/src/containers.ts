@@ -3,6 +3,7 @@ import { keysOf, relate } from "./coherence.ts";
 import { fillContents, readContents } from "./contents.ts";
 import { isIdentity } from "./identity.ts";
 import { collectionBounds } from "./leaves.ts";
+import { omit } from "./links.ts";
 import {
   attempt,
   type Compile,
@@ -108,7 +109,10 @@ export const compileObject: Compile = (head, items, compiler) => {
         const under = linked === null ? own : linked.link(index, own, result);
         const value = run(plan, state, under, entry.mode);
         if (value !== ABSENT) assign(result, entry.name, value);
-        else if (!isOrdered) delete result[entry.name];
+        else {
+          if (!isOrdered) delete result[entry.name];
+          if (state.trace !== null) omit(state.trace, result, entry.name);
+        }
       }
       if (drawRest !== null) drawRest(result, state, unlinked(key), prefix);
       state.path = path;

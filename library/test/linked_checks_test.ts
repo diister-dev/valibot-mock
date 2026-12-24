@@ -445,3 +445,38 @@ test("a hopeless check costs little more than its attempts", () => {
   const rows = v.pipe(v.array(row), v.minLength(8), reading);
   assert(count(rows) <= 410, `${calls} calls`);
 });
+
+test("a repaired value holds nothing its schema does not declare", () => {
+  const seats = v.pipe(
+    v.object({
+      users: v.set(v.object({ id: v.string() })),
+      seats: v.set(v.object({ id: v.string(), row: v.number() })),
+    }),
+    v.check(({ users, seats }) => users.size === seats.size),
+  );
+  const payment = v.variant("type", [
+    v.object({ type: v.literal("card"), amount: v.number() }),
+    v.object({ type: v.literal("sepa"), fee: v.number() }),
+  ]);
+  const order = v.pipe(
+    v.object({
+      // The first draw of a refused option leaves its fields behind.
+      payment: v.pipe(
+        payment,
+        v.check((one) => ("fee" in one ? one.fee : one.amount) > 300),
+      ),
+      total: v.number(),
+    }),
+    v.check(({ payment, total }) => {
+      const { amount = 0, fee = 0 } = payment as Record<string, any>;
+      return amount + fee === total;
+    }),
+  );
+  // Nested: the root has no check that would parse it once more.
+  for (const { z } of draw(v.object({ z: seats }), 300)) {
+    assert([...z.users].every((user) => !("row" in user)));
+  }
+  for (const { z } of draw(v.object({ z: order }), 600)) {
+    assertEquals(Object.keys(z.payment).length, 2);
+  }
+});

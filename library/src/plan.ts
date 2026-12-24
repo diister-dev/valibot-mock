@@ -10,6 +10,7 @@
 import { messageOf, MockGenerationError, shown } from "./errors.ts";
 import { fakesOf } from "./fake.ts";
 import type { LeafDefaults } from "./leaves.ts";
+import { createTrace } from "./links.ts";
 import { MAX_REPAIRS, patienceOf, repair } from "./repair.ts";
 import {
   type AnySchema,
@@ -143,13 +144,6 @@ export function assertUsable(schema: AnySchema, state: State): void {
   }
 }
 
-/** How the value of a node was drawn, for it to be drawn again. */
-export interface Drawn {
-  readonly plan: Plan;
-  readonly key: Key;
-  readonly mode: number;
-}
-
 /** The value of one node: the hooks' when they supply one, or a drawn one. */
 export function run(plan: Plan, state: State, key: Key, mode: number): unknown {
   let value: unknown = SKIP;
@@ -167,7 +161,7 @@ export function run(plan: Plan, state: State, key: Key, mode: number): unknown {
         : drawChecked(plan, state, key, mode);
   }
   // What a wrapper holds is at the same path, and comes before it.
-  state.trace?.set(state.path, { plan, key, mode });
+  state.trace?.drawn.set(state.path, { plan, key, mode });
   return value;
 }
 
@@ -200,7 +194,7 @@ function drawChecked(
       state.memory.distrust = true;
     }
     const isRepaired = attempt >= patience && attempt < patience + MAX_REPAIRS;
-    if (isRepaired) state.trace ??= new Map();
+    if (isRepaired) state.trace ??= createTrace();
     // What the draw throws is not retried: the node below did already.
     const under = attempt === 0 ? key : again;
     const value = plan.draw(

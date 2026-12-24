@@ -2,7 +2,7 @@
 import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import type { ResolvedOptions } from "./options.ts";
-import type { Drawn } from "./plan.ts";
+import type { Trace } from "./links.ts";
 import { randomOf } from "./random.ts";
 import type { Refusal } from "./validate.ts";
 
@@ -66,10 +66,10 @@ export class State {
   refusals = 0;
   /** Branches given up since the start. */
   failures = 0;
-  /** A hook supplied an object: it may hold what a parse strips. */
+  /** A hook or a repair put in what the parse of the root may strip. */
   foreign = false;
-  /** By path, the nodes of a value that is to be repaired if refused. */
-  trace: Map<string, Drawn> | null = null;
+  /** How a value that is to be repaired if refused is drawn. */
+  trace: Trace | null = null;
   /** Paths of what hooks supplied within a value that is checked. */
   supplied: Set<string> | null = null;
   /** The last value a node accepted by parsing it, and what came out. */

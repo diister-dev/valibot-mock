@@ -16,6 +16,7 @@ import {
   itemsOf,
   type Links,
   type List,
+  omit,
   stageOf,
   watch,
 } from "./links.ts";
@@ -59,8 +60,10 @@ export function repair(
   const { path, refusal } = state;
   const isRepaired = edit(plan, state, value, patience === 0 ? 1 : REDRAWS);
   state.path = path;
+  // A value copied from another field may hold more than its schema keeps.
+  if (isRepaired) state.foreign = true;
   // The error to report is that of the draw, not that of an edit.
-  if (!isRepaired) state.refusal = refusal;
+  else state.refusal = refusal;
   return isRepaired;
 }
 
@@ -71,6 +74,7 @@ function edit(
   redraws: number,
 ): boolean {
   const { path } = state;
+  const trace = state.trace!;
   const pipe = itemsOf(plan.schema);
   const look = () => {
     const { refusal } = state;
@@ -89,7 +93,13 @@ function edit(
   for (let isCloser = true; isCloser && current.reads.length > 0; ) {
     isCloser = false;
     state.path = path;
-    const links = createLinks(state, value, current.issue!, current.reads);
+    const links = createLinks(
+      state,
+      trace,
+      value,
+      current.issue!,
+      current.reads,
+    );
     const changes: Change[] = [];
     const tools = createTools(state, changes);
     for (const _ of edits(links, tools, redraws)) {
@@ -188,9 +198,12 @@ function undo(changes: Change[], count: number): void {
 
 function createTools(state: State, changes: Change[]): Tools {
   const { random } = state;
+  const trace = state.trace!;
   const put = ({ holder, name }: Field, value: unknown) => {
-    if (value === ABSENT) delete holder[name];
-    else assign(holder, name, value);
+    if (value === ABSENT) {
+      delete holder[name];
+      omit(trace, holder, name);
+    } else assign(holder, name, value);
   };
   const set = (field: Field, value: unknown) => {
     const old = contentOf(field);
