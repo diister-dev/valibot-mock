@@ -46,67 +46,47 @@ export interface Memory {
   readonly refused: Map<object, number>;
 }
 
-export interface State {
+export class State {
+  readonly options: ResolvedOptions;
   readonly faker: Faker;
   readonly random: () => number;
-  readonly options: ResolvedOptions;
   readonly memory: Memory;
   /**
    * Dot-separated location of the node being drawn. It is not restored when
    * an error goes through, so that the error can be located.
    */
-  path: string;
+  path = "";
   /** Recursive lazy schemas around the node. */
-  depth: number;
+  depth = 0;
   /** Recursive lazy schemas entered since the start. */
-  expansions: number;
+  expansions = 0;
   /** Nodes around this one whose draws are checked, and may be repeated. */
-  nesting: number;
+  nesting = 0;
   /** Refused draws since the outermost checked node began. */
-  refusals: number;
+  refusals = 0;
   /** Branches given up since the start. */
-  failures: number;
+  failures = 0;
   /** A hook supplied an object: it may hold what a parse strips. */
-  foreign: boolean;
+  foreign = false;
   /** By path, the nodes of a value that is to be repaired if refused. */
-  trace: Map<string, Drawn> | null;
+  trace: Map<string, Drawn> | null = null;
   /** Paths of what hooks supplied within a value that is checked. */
-  supplied: Set<string> | null;
+  supplied: Set<string> | null = null;
   /** The last value a node accepted by parsing it, and what came out. */
-  parsedBy: object | null;
-  parsedInput: unknown;
-  parsedOutput: unknown;
+  parsedBy: object | null = null;
+  parsedInput: unknown = undefined;
+  parsedOutput: unknown = undefined;
   /** Why the last refused value was. */
-  refusal: Refusal;
+  refusal: Refusal = null;
   /** Why the last branch that was given up had no value. */
-  lastFailure: unknown;
-}
+  lastFailure: unknown = undefined;
 
-export function createState(
-  options: ResolvedOptions,
-  faker: Faker,
-  memory: Memory,
-): State {
-  return {
-    faker,
-    random: randomOf(faker),
-    options,
-    memory,
-    path: "",
-    depth: 0,
-    expansions: 0,
-    nesting: 0,
-    refusals: 0,
-    failures: 0,
-    foreign: false,
-    trace: null,
-    supplied: null,
-    parsedBy: null,
-    parsedInput: undefined,
-    parsedOutput: undefined,
-    refusal: null,
-    lastFailure: undefined,
-  };
+  constructor(options: ResolvedOptions, faker: Faker, memory: Memory) {
+    this.options = options;
+    this.faker = faker;
+    this.random = randomOf(faker);
+    this.memory = memory;
+  }
 }
 
 export function createMemory(): Memory {

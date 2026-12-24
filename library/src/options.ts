@@ -24,7 +24,7 @@ export interface Sizes {
 
 export function resolveOptions(options: MockGeneratorOptions): ResolvedOptions {
   return {
-    maxAttempts: readAttempts("maxAttempts", options.maxAttempts, 100),
+    maxAttempts: readAttempts(options, "maxAttempts", 100),
     semantics:
       options.semantics === false
         ? null
@@ -37,63 +37,43 @@ export function resolveOptions(options: MockGeneratorOptions): ResolvedOptions {
 const COLLECTION_SIZE = 5;
 
 export function resolveSizes(options: MockGeneratorOptions): Sizes {
+  const array = "defaultArrayMaxLength";
   return {
-    defaultStringMaxLength: readSize(
-      "defaultStringMaxLength",
-      options.defaultStringMaxLength,
-      20,
-    ),
-    defaultArrayMaxLength: readSize(
-      "defaultArrayMaxLength",
-      options.defaultArrayMaxLength,
-      10,
-    ),
+    defaultStringMaxLength: readSize(options, "defaultStringMaxLength", 20),
+    defaultArrayMaxLength: readSize(options, array, 10),
     // The entries of these are costlier, and told apart one by one.
-    defaultCollectionMaxSize: readSize(
-      "defaultArrayMaxLength",
-      options.defaultArrayMaxLength,
-      COLLECTION_SIZE,
-    ),
-    maxRegexAttempts: readAttempts(
-      "maxRegexAttempts",
-      options.maxRegexAttempts,
-      50,
-    ),
+    defaultCollectionMaxSize: readSize(options, array, COLLECTION_SIZE),
+    maxRegexAttempts: readAttempts(options, "maxRegexAttempts", 50),
   };
 }
 
 function readFinite(name: string, value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new RangeError(
-      `Invalid option "${name}": expected a finite number, received ${String(value)}`,
-    );
-  }
-  return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  throw new RangeError(
+    `Invalid option "${name}": expected a finite number, received ${String(value)}`,
+  );
 }
 
 /** A number of attempts below 1 means a single one. */
 function readAttempts(
-  name: string,
-  value: number | undefined,
+  options: MockGeneratorOptions,
+  name: "maxAttempts" | "maxRegexAttempts",
   fallback: number,
 ): number {
-  if (value === undefined) return fallback;
+  const { [name]: value = fallback } = options;
   return Math.max(1, Math.floor(readFinite(name, value)));
 }
 
 function readSize(
-  name: string,
-  value: number | undefined,
+  options: MockGeneratorOptions,
+  name: "defaultStringMaxLength" | "defaultArrayMaxLength",
   fallback: number,
 ): number {
-  if (value === undefined) return fallback;
-  const size = Math.floor(readFinite(name, value));
-  if (size < 0) {
-    throw new RangeError(
-      `Invalid option "${name}": expected 0 or more, received ${value}`,
-    );
-  }
-  return size;
+  const { [name]: value = fallback } = options;
+  if (readFinite(name, value) >= 0) return Math.floor(value);
+  throw new RangeError(
+    `Invalid option "${name}": expected 0 or more, received ${value}`,
+  );
 }
 
 /**

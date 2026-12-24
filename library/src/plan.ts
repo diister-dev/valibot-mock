@@ -29,7 +29,7 @@ import {
   type State,
   succeed,
 } from "./state.ts";
-import { type FakeGeneratorFn, type ResolveNode, SKIP } from "./types.ts";
+import { type FakeGeneratorFn, SKIP } from "./types.ts";
 import {
   causeOf,
   type Check,
@@ -242,98 +242,67 @@ export function exhausted(plan: Plan, state: State): MockGenerationError {
 
 /** Asks the caller, then the schema's author. {@link SKIP}: neither knows. */
 function askHooks(plan: Plan, state: State): unknown {
-  const { resolve } = state.options;
+  const { path, faker } = state;
+  const { resolve, maxAttempts } = state.options;
   if (resolve !== null) {
-    const value = callResolve(plan, resolve, state);
+    const value = callHook(plan, state, "resolve()", () =>
+      resolve({ schema: unwrap(plan.schema), path, faker }),
+    );
     if (value !== SKIP) {
       if (isValid(plan, state, value)) return supplied(value, state);
       throw hookError(
         plan,
         state,
-        `resolve() returned an invalid value at path "${shown(state.path)}"`,
+        "resolve() returned an invalid value",
         reasonsOf(state.refusal),
         causeOf(state.refusal),
       );
     }
   }
-  const { fake, hint } = plan;
-  if (fake !== null) return drawFake(plan, fake, state);
-  if (hint !== null) {
-    const value = callFake(plan, hint, state);
+  const fake = plan.fake ?? plan.hint;
+  if (fake === null) return SKIP;
+  const attempts = plan.fake === null ? 1 : maxAttempts;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = callHook(plan, state, "fake()", () => fake(faker, { path }));
     if (isValid(plan, state, value)) return supplied(value, state);
   }
-  return SKIP;
-}
-
-function drawFake(
-  plan: Plan,
-  fake: FakeGeneratorFn<unknown>,
-  state: State,
-): unknown {
-  const { maxAttempts } = state.options;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const value = callFake(plan, fake, state);
-    if (isValid(plan, state, value)) return supplied(value, state);
-  }
+  if (plan.fake === null) return SKIP;
   throw hookError(
     plan,
     state,
-    `fake() returned no valid value in ${maxAttempts} attempts at path "${shown(state.path)}"`,
+    `fake() returned no valid value in ${maxAttempts} attempts`,
     reasonOf(state.refusal),
     causeOf(state.refusal),
   );
 }
 
-function callResolve(
+function callHook(
   plan: Plan,
-  resolve: (node: ResolveNode) => unknown,
   state: State,
-): unknown {
-  const { path, faker } = state;
-  try {
-    return resolve({ schema: unwrap(plan.schema), path, faker });
-  } catch (error) {
-    throw hookThrew(plan, state, "resolve()", error);
-  }
-}
-
-function callFake(
-  plan: Plan,
-  fake: FakeGeneratorFn<unknown>,
-  state: State,
+  name: string,
+  call: () => unknown,
 ): unknown {
   try {
-    return fake(state.faker, { path: state.path });
+    return call();
   } catch (error) {
-    throw hookThrew(plan, state, "fake()", error);
+    throw hookError(plan, state, `${name} threw`, messageOf(error), error);
   }
-}
-
-function hookThrew(
-  plan: Plan,
-  state: State,
-  hook: string,
-  error: unknown,
-): MockGenerationError {
-  const what = `${hook} threw at path "${shown(state.path)}"`;
-  return hookError(plan, state, what, messageOf(error), error);
 }
 
 /** The caller's code is at fault: no other branch may hide it. */
 function hookError(
-  plan: Plan,
-  state: State,
+  { schema }: Plan,
+  { path }: State,
   what: string,
   why: string,
   cause: unknown,
 ): MockGenerationError {
-  const schemaType: string = plan.schema.type;
+  const schemaType: string = schema.type;
   return defect(
-    new MockGenerationError(`${what} (schema type "${schemaType}"): ${why}`, {
-      path: state.path,
-      schemaType,
-      cause,
-    }),
+    new MockGenerationError(
+      `${what} at path "${shown(path)}" (schema type "${schemaType}"): ${why}`,
+      { path, schemaType, cause },
+    ),
   );
 }
 

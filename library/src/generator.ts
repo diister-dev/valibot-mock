@@ -12,12 +12,11 @@ import { exhausted, isValid, type Plan, run } from "./plan.ts";
 import { NO_KEY, UNNAMED } from "./semantics.ts";
 import {
   createMemory,
-  createState,
   isPlainObject,
   located,
   NO_NULL,
   NO_UNDEFINED,
-  type State,
+  State,
 } from "./state.ts";
 import type { MockGenerator, MockGeneratorOptions } from "./types.ts";
 
@@ -42,7 +41,7 @@ export function createMockGenerator<TSchema extends v.GenericSchema>(
   function generate(
     overrides?: Partial<v.InferOutput<TSchema>>,
   ): v.InferOutput<TSchema> {
-    const state = createState(resolved, faker, memory);
+    const state = new State(resolved, faker, memory);
     try {
       plan ??= compiler.plan(schema, state);
       if (!holdsFields(overrides)) return drawOutput(schema, plan, state, 0);

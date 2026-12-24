@@ -29,47 +29,37 @@ import {
 } from "./plan.ts";
 import {
   type AnySchema,
+  CHOICES,
   factsOf,
   isInert,
   layoutOf,
+  NARROWING,
+  OBJECTS,
   type PipeItem,
   PLAIN,
+  TUPLES,
+  WIDENING,
 } from "./schema.ts";
 import { UNNAMED } from "./semantics.ts";
-import {
-  createMemory,
-  createState,
-  defect,
-  failure,
-  type State,
-} from "./state.ts";
+import { createMemory, defect, failure, State } from "./state.ts";
 
 const COMPILERS = new Map<string, Compile>([
-  ["object", compileObject],
-  ["loose_object", compileObject],
-  ["strict_object", compileObject],
-  ["object_with_rest", compileObject],
-  ["tuple", compileTuple],
-  ["loose_tuple", compileTuple],
-  ["strict_tuple", compileTuple],
-  ["tuple_with_rest", compileTuple],
   ["array", compileArray],
   ["record", compileRecord],
   ["map", compileMap],
   ["set", compileSet],
-  ["union", compileChoice],
-  ["variant", compileChoice],
   ["intersect", compileIntersect],
   ["lazy", compileLazy],
-  ["optional", compileWidening],
-  ["exact_optional", compileWidening],
-  ["undefinedable", compileWidening],
-  ["nullable", compileWidening],
-  ["nullish", compileWidening],
-  ["non_optional", compileNarrowing],
-  ["non_nullable", compileNarrowing],
-  ["non_nullish", compileNarrowing],
 ]);
+for (const [types, compile] of [
+  [OBJECTS, compileObject],
+  [TUPLES, compileTuple],
+  [CHOICES, compileChoice],
+  [WIDENING, compileWidening],
+  [NARROWING, compileNarrowing],
+] as const) {
+  for (const type of types) COMPILERS.set(type, compile);
+}
 
 /** A schema without children, or one of a type nobody here knows. */
 const compileScalar: Compile = (head, items, { defaults, bare }) => {
@@ -167,7 +157,7 @@ function createCompiler(sizes: Omit<Defaults, "compileNested">): Compiler {
       ...sizes,
       // A string parsed as JSON holds a value of a schema of its own.
       compileNested: (schema) => (faker, path) => {
-        const state = createState(NESTED_OPTIONS, faker, createMemory());
+        const state = new State(NESTED_OPTIONS, faker, createMemory());
         state.path = path;
         return run(plan(schema, state), state, UNNAMED, 0);
       },
