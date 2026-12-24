@@ -6,7 +6,6 @@ import { collectionBounds } from "./leaves.ts";
 import {
   attempt,
   type Compile,
-  type Compiled,
   type Compiler,
   FAILED,
   type Plan,
@@ -43,24 +42,27 @@ function below(path: string): string {
   return path === "" ? "" : `${path}.`;
 }
 
+/** The actions about a size, which values are drawn with. */
+const SIZES = new Set(
+  (
+    "length min_length max_length non_empty empty size min_size max_size " +
+    "entries min_entries max_entries"
+  ).split(" "),
+);
+
 /**
- * Whether values drawn with the right size pass the whole pipe. What a
- * transformation returns is only judged by parsing it.
+ * Whether the values drawn pass the whole pipe, given that they are `sized` or
+ * not as it asks. What a transformation returns is only judged by parsing it.
  */
-function isProven(
-  items: readonly PipeItem[],
-  sizes: ReadonlySet<string>,
-): boolean {
+function isProven(items: readonly PipeItem[], sized: boolean): boolean {
   let altered = false;
   for (const item of items) {
     if (isInert(item)) continue;
     if (isAltering(item)) altered = true;
-    else if (altered || !sizes.has(item.type)) return false;
+    else if (altered || !sized || !SIZES.has(item.type)) return false;
   }
   return true;
 }
-
-const NO_SIZES: ReadonlySet<string> = new Set();
 
 interface Entry {
   name: string;
@@ -86,7 +88,7 @@ export const compileObject: Compile = (head, items, compiler) => {
   const drawRest =
     head.type === "object_with_rest" ? compileRest(head, compiler) : null;
   return {
-    proven: isProven(items, NO_SIZES),
+    proven: isProven(items, false),
     draw: (state, key) => {
       const { path } = state;
       const prefix = below(path);
@@ -174,98 +176,67 @@ function assertPossible({ min, max }: Bounds, state: State, type: string) {
   }
 }
 
-const LENGTHS = new Set([
-  "length",
-  "min_length",
-  "max_length",
-  "non_empty",
-  "empty",
-]);
-
-export const compileArray: Compile = (head, items, compiler) => {
-  const contents = readContents(items, head.item);
+/** Arrays and tuples: some items of their own, then others all alike. */
+export const compileList: Compile = (head, items, compiler) => {
+  const isArray = head.type === "array";
+  const own: readonly AnySchema[] = isArray ? [] : head.items;
+  const others: AnySchema = isArray ? head.item : head.rest;
+  const isFixed = !isArray && head.type !== "tuple_with_rest";
   const { defaultArrayMaxLength } = compiler.defaults;
-  const bounds = collectionBounds(items, defaultArrayMaxLength);
+  const bounds = collectionBounds(
+    items,
+    isArray
+      ? defaultArrayMaxLength
+      : own.length + Math.min(FREE_REST, defaultArrayMaxLength),
+  );
+  const contents = isArray ? readContents(items, others) : null;
   if (contents?.needsItem) {
     bounds.min = Math.max(bounds.min, 1);
     bounds.max = Math.max(bounds.max, bounds.min);
   }
-  const { min } = bounds;
-  const size = compileSize(bounds, [head.item]);
-  let item: Plan | undefined;
-  return {
-    proven: isProven(items, LENGTHS) && min <= bounds.max,
-    draw: (state, key) => {
-      assertPossible(bounds, state, "array");
-      const length = size(state);
-      const result: unknown[] = [];
-      if (length === 0) return result;
-      const { path, depth, nesting } = state;
-      const prefix = below(path);
-      const under = unlinked(key);
-      const plan = (item ??= compiler.plan(head.item, state));
-      if (min === 0 && isPassedOver(state, plan)) return result;
-      try {
-        if (contents !== null) {
-          fillContents(contents, result, length, state, under, (index, key) => {
-            state.path = prefix + index;
-            return run(plan, state, key, 0);
-          });
-        } else {
-          for (let i = 0; i < length; i++) {
-            state.path = prefix + i;
-            result.push(run(plan, state, under, 0));
-          }
-        }
-      } catch (error) {
-        // The items drawn so far do when there are enough of them.
-        if (result.length < min) throw error;
-        recover(error, state, plan, { path, depth, nesting });
-      }
-      if (result.length > 0) succeed(state, plan);
-      state.path = path;
-      return result;
-    },
-  };
-};
-
-export const compileTuple: Compile = (head, items, compiler) => {
-  const count: number = head.items.length;
-  const hasRest = head.type === "tuple_with_rest";
-  const free = Math.min(FREE_REST, compiler.defaults.defaultArrayMaxLength);
-  const bounds = collectionBounds(items, count + free);
-  const restBounds = {
-    min: Math.max(0, bounds.min - count),
-    max: Math.max(0, bounds.max - count),
-  };
-  const size = compileSize(restBounds, hasRest ? [head.rest] : []);
+  const min = isFixed ? own.length : Math.max(bounds.min, own.length);
+  const max = isFixed ? min : Math.max(min, bounds.max);
+  const size = compileSize({ min, max }, [others]);
   const plans: Plan[] = [];
   let rest: Plan | undefined;
   return {
     // The length of a tuple without rest is the schema's: a pipe that
     // refuses it is left to the parse.
-    proven: isProven(items, NO_SIZES),
+    proven: isProven(items, isArray) && bounds.min <= bounds.max,
     draw: (state, key) => {
-      const { path } = state;
+      assertPossible(bounds, state, head.type);
+      const { path, depth, nesting } = state;
       const prefix = below(path);
       const under = unlinked(key);
       const result: unknown[] = [];
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < own.length; i++) {
         state.path = prefix + i;
-        const plan = (plans[i] ??= compiler.plan(head.items[i], state));
+        const plan = (plans[i] ??= compiler.plan(own[i], state));
         result.push(run(plan, state, under, 0));
       }
-      if (hasRest) {
-        rest ??= compiler.plan(head.rest, state);
-        const length = count + size(state);
-        for (let i = count; i < length; i++) {
-          state.path = prefix + i;
-          const optional = i - count >= restBounds.min;
-          const value = (optional ? attempt : run)(rest, state, under, 0);
-          if (value === FAILED) break;
-          result.push(value);
+      state.path = path;
+      const length = size(state);
+      if (length === own.length) return result;
+      const like = (rest ??= compiler.plan(others, state));
+      if (min === own.length && isPassedOver(state, like)) return result;
+      const drawItem = (index: number, key: Key) => {
+        state.path = prefix + index;
+        return run(like, state, key, 0);
+      };
+      try {
+        if (contents !== null) {
+          fillContents(contents, result, length, state, under, drawItem);
+        } else {
+          for (let i = own.length; i < length; i++) {
+            result.push(drawItem(i, under));
+          }
         }
+      } catch (error) {
+        // The items drawn so far do when there are enough of them.
+        if (result.length < min) throw error;
+        recover(error, state, like, { path, depth, nesting });
       }
+      if (result.length > own.length) succeed(state, like);
       state.path = path;
       return result;
     },
@@ -277,179 +248,125 @@ const PATIENCE = 20;
 /** The same before what the name of a member suggests is taken for used up. */
 const MAX_NAMED = 5;
 
-interface Collection {
-  type: string;
+/** Maps, sets and records: a size, and members told apart. */
+export const compileCollection: Compile = (head, items, compiler) => {
+  const { type } = head;
+  const isRecord = type === "record";
   /** What makes a member distinct: the key, or the item of a set. */
-  member: AnySchema;
-  /** `null` for a set. */
-  value: AnySchema | null;
-  /** The actions that bound its size. */
-  sizes: ReadonlySet<string>;
-  /** Fewest members drawn when the schema leaves it open. */
-  freeMin: number;
-  /** Whether a value can be a member. */
-  takes: (member: unknown) => boolean;
-}
-
-/** What maps, sets and records share: a size, and members told apart. */
-function compileCollection(
-  { type, member, value, sizes, freeMin, takes }: Collection,
-  items: readonly PipeItem[],
-  compiler: Compiler,
-): Compiled {
+  const member: AnySchema = type === "set" ? head.value : head.key;
+  const value: AnySchema | null = type === "set" ? null : head.value;
+  // The keys of an object are strings: any other one would be parsed as
+  // another value than the one drawn.
+  const takes = (one: unknown) =>
+    !isRecord || (typeof one === "string" && !isDropped(one));
   const bounds = collectionBounds(
     items,
     compiler.defaults.defaultCollectionMaxSize,
   );
   const domain = domainOf(member)?.filter(takes) ?? null;
-  const smallest = Math.min(Math.max(bounds.min, freeMin), bounds.max);
+  // An empty record is of little use where the schema leaves it open.
+  const smallest = Math.min(Math.max(bounds.min, isRecord ? 1 : 0), bounds.max);
   const drawSize = compileSize(
     bounds,
     value === null ? [member] : [member, value],
   );
-  const sized = items.some((item) => sizes.has(item.type));
+  const isSized = items.some((item) => SIZES.has(item.type));
   let memberPlan: Plan | undefined;
   let valuePlan: Plan | undefined;
+  const fill = (
+    drawn: Set<unknown> | Map<unknown, unknown>,
+    state: State,
+    key: Key,
+  ): void => {
+    let size = drawSize(state);
+    if (size < smallest && !isTight(state)) size = smallest;
+    if (size === 0) return;
+    const { path, depth, nesting, options } = state;
+    const prefix = below(path);
+    const under = unlinked(key);
+    const members = (memberPlan ??= compiler.plan(member, state));
+    const values =
+      value === null ? null : (valuePlan ??= compiler.plan(value, state));
+    if (
+      bounds.min === 0 &&
+      (isPassedOver(state, members) ||
+        (values !== null && isPassedOver(state, values)))
+    ) {
+      return;
+    }
+    const isHooked = options.resolve !== null || members.fake !== null;
+    const listed = isHooked ? null : domain;
+    if (listed !== null) size = Math.min(size, listed.length);
+    const isNew = (one: unknown) => takes(one) && !drawn.has(one);
+    let current = members;
+    let duplicates = 0;
+    try {
+      while (drawn.size < size) {
+        current = members;
+        state.path = values === null ? prefix + drawn.size : path;
+        // There are only so many countries.
+        const isNamed = duplicates < MAX_NAMED;
+        let one = run(members, state, isNamed ? under : UNNAMED, 0);
+        if (!isNew(one)) {
+          duplicates++;
+          const isShort = drawn.size < bounds.min;
+          if (listed !== null && duplicates > PATIENCE) {
+            // Drawing the last missing one at random could take forever.
+            const missing = listed.filter(isNew);
+            if (missing.length === 0) break;
+            one = pickOne(state.random, missing);
+          } else if (duplicates > (isShort ? options.maxAttempts : PATIENCE)) {
+            break;
+          } else continue;
+        }
+        duplicates = 0;
+        if (values === null) (drawn as Set<unknown>).add(one);
+        else {
+          current = values;
+          state.path = prefix + (isRecord ? one : drawn.size);
+          const content = run(values, state, under, 0);
+          (drawn as Map<unknown, unknown>).set(one, content);
+        }
+      }
+    } catch (error) {
+      if (drawn.size < bounds.min) throw error;
+      recover(error, state, current, { path, depth, nesting });
+    }
+    if (drawn.size > 0) {
+      succeed(state, members);
+      if (values !== null) succeed(state, values);
+    }
+    state.path = path;
+    if (drawn.size < bounds.min) {
+      throw failure(
+        state,
+        type,
+        `only ${drawn.size} distinct members were found, ${bounds.min} are needed`,
+      );
+    }
+  };
   return {
     // Members that a transformation makes equal are lost when parsing.
     proven:
-      isProven(items, sizes) &&
+      isProven(items, true) &&
       bounds.min <= bounds.max &&
-      (!sized || isIdentity(member)),
+      (!isSized || isIdentity(member)),
     draw: (state, key) => {
       assertPossible(bounds, state, type);
       const drawn = value === null ? new Set() : new Map();
-      let size = drawSize(state);
-      if (size < smallest && !isTight(state)) size = smallest;
-      if (size === 0) return drawn;
-      const { path, depth, nesting, options } = state;
-      const prefix = below(path);
-      const under = unlinked(key);
-      const members = (memberPlan ??= compiler.plan(member, state));
-      const values =
-        value === null ? null : (valuePlan ??= compiler.plan(value, state));
-      if (
-        bounds.min === 0 &&
-        (isPassedOver(state, members) ||
-          (values !== null && isPassedOver(state, values)))
-      ) {
-        return drawn;
-      }
-      const isHooked = options.resolve !== null || members.fake !== null;
-      const listed = isHooked ? null : domain;
-      if (listed !== null) size = Math.min(size, listed.length);
-      const isNew = (one: unknown) => takes(one) && !drawn.has(one);
-      let current = members;
-      let duplicates = 0;
-      try {
-        while (drawn.size < size) {
-          current = members;
-          state.path = values === null ? prefix + drawn.size : path;
-          // There are only so many countries.
-          const isNamed = duplicates < MAX_NAMED;
-          let one = run(members, state, isNamed ? under : UNNAMED, 0);
-          if (!isNew(one)) {
-            duplicates++;
-            const isShort = drawn.size < bounds.min;
-            if (listed !== null && duplicates > PATIENCE) {
-              // Drawing the last missing one at random could take forever.
-              const missing = listed.filter(isNew);
-              if (missing.length === 0) break;
-              one = pickOne(state.random, missing);
-            } else if (
-              duplicates > (isShort ? options.maxAttempts : PATIENCE)
-            ) {
-              break;
-            } else continue;
-          }
-          duplicates = 0;
-          if (values === null) (drawn as Set<unknown>).add(one);
-          else {
-            current = values;
-            state.path = prefix + (type === "record" ? one : drawn.size);
-            const content = run(values, state, under, 0);
-            (drawn as Map<unknown, unknown>).set(one, content);
-          }
-        }
-      } catch (error) {
-        if (drawn.size < bounds.min) throw error;
-        recover(error, state, current, { path, depth, nesting });
-      }
-      if (drawn.size > 0) {
-        succeed(state, members);
-        if (values !== null) succeed(state, values);
-      }
-      state.path = path;
-      if (drawn.size < bounds.min) {
-        throw failure(
-          state,
-          type,
-          `only ${drawn.size} distinct members were found, ${bounds.min} are needed`,
-        );
-      }
-      return drawn;
+      fill(drawn, state, key);
+      return isRecord ? toRecord(drawn as Map<string, unknown>) : drawn;
     },
   };
-}
-
-const SIZES = new Set(["size", "min_size", "max_size"]);
-const ENTRIES = new Set(["entries", "min_entries", "max_entries"]);
-
-export const compileMap: Compile = (head, items, compiler) =>
-  compileCollection(
-    {
-      type: "map",
-      member: head.key,
-      value: head.value,
-      sizes: SIZES,
-      freeMin: 0,
-      takes: () => true,
-    },
-    items,
-    compiler,
-  );
-
-export const compileSet: Compile = (head, items, compiler) =>
-  compileCollection(
-    {
-      type: "set",
-      member: head.value,
-      value: null,
-      sizes: SIZES,
-      freeMin: 0,
-      takes: () => true,
-    },
-    items,
-    compiler,
-  );
+};
 
 /** Keys valibot leaves out of what it parses, against prototype pollution. */
 function isDropped(name: unknown): boolean {
   return name === "__proto__" || name === "prototype" || name === "constructor";
 }
 
-export const compileRecord: Compile = (head, items, compiler) => {
-  const { proven, draw } = compileCollection(
-    {
-      type: "record",
-      member: head.key,
-      value: head.value,
-      sizes: ENTRIES,
-      freeMin: 1,
-      // The keys of an object are strings: any other one would be parsed as
-      // another value than the one drawn.
-      takes: (key) => typeof key === "string" && !isDropped(key),
-    },
-    items,
-    compiler,
-  );
-  return {
-    proven,
-    draw: (state, key, mode) => {
-      const members = draw(state, key, mode) as Map<string, unknown>;
-      const record: Record<string, unknown> = {};
-      for (const [name, content] of members) record[name] = content;
-      return record;
-    },
-  };
-};
+function toRecord(members: Iterable<[string, unknown]>) {
+  const record: Record<string, unknown> = {};
+  for (const [name, content] of members) record[name] = content;
+  return record;
+}

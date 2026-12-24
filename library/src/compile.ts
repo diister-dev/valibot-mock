@@ -5,14 +5,7 @@ import {
   compileNarrowing,
   compileWidening,
 } from "./choices.ts";
-import {
-  compileArray,
-  compileMap,
-  compileObject,
-  compileRecord,
-  compileSet,
-  compileTuple,
-} from "./containers.ts";
+import { compileCollection, compileList, compileObject } from "./containers.ts";
 import type { MockGenerationError } from "./errors.ts";
 import { compileIntersect } from "./intersect.ts";
 import { roleOf } from "./leaf-pipe.ts";
@@ -44,16 +37,16 @@ import { UNNAMED } from "./semantics.ts";
 import { createMemory, defect, failure, State } from "./state.ts";
 
 const COMPILERS = new Map<string, Compile>([
-  ["array", compileArray],
-  ["record", compileRecord],
-  ["map", compileMap],
-  ["set", compileSet],
+  ["array", compileList],
+  ["record", compileCollection],
+  ["map", compileCollection],
+  ["set", compileCollection],
   ["intersect", compileIntersect],
   ["lazy", compileLazy],
 ]);
 for (const [types, compile] of [
   [OBJECTS, compileObject],
-  [TUPLES, compileTuple],
+  [TUPLES, compileList],
   [CHOICES, compileChoice],
   [WIDENING, compileWidening],
   [NARROWING, compileNarrowing],
