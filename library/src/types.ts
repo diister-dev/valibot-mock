@@ -30,12 +30,16 @@ export interface ResolveNode {
    * The schema at this node, already unwrapped so validation constraints
    * (e.g. a RegExp `requirement`) are visible in `schema.pipe`. Typed
    * `unknown` — reading it means reading valibot internals; narrow it yourself.
+   *
+   * A schema that is used as it is can be recognised by identity, wherever it
+   * appears: `node.schema === UserId`. Piped again, it is not: go by `path`.
    */
   schema: unknown;
   /**
    * Dot-separated path from the root (`""` at the root), indices included
    * (`"users.0.id"`). Wrapper nodes (`optional`, `union`…) share the path of
-   * the value they wrap and are offered first, so the first match wins.
+   * the value they wrap and are offered first, so the first match wins. The
+   * options of an `intersect` are offered as the one schema they combine into.
    *
    * The values of a record are named by their key (`"scores.alice"`), the
    * items of a set and the values of a map by their rank (`"tags.0"`). The
@@ -65,7 +69,10 @@ export interface MockGeneratorOptions {
     locale?: LocaleDefinition | LocaleDefinition[];
     /** The source of entropy, a Mersenne Twister by default. */
     randomizer?: Randomizer;
-    /** Makes the generated values reproducible, dates included. */
+    /**
+     * Makes the generated values reproducible, dates included. Two generators
+     * with the same seed draw the same values, ids included.
+     */
     seed?: number;
     /**
      * The date that generated dates are drawn around, the "now" of the
@@ -88,7 +95,8 @@ export interface MockGeneratorOptions {
    * `v.ulid()`, `v.hexColor()`…). Each draw is checked against the pattern
    * and the length bounds; when none matches, generation fails at once with a
    * `MockGenerationError` naming the field and the pattern, instead of
-   * retrying the whole value `maxAttempts` times. Below 1 means 1.
+   * retrying the whole value `maxAttempts` times. Below 1 means 1. A pattern
+   * prone to catastrophic backtracking can be slow, as in valibot itself.
    * @default 50
    */
   maxRegexAttempts?: number;
@@ -103,8 +111,9 @@ export interface MockGeneratorOptions {
   defaultArrayMaxLength?: number;
 
   /**
-   * Longest random string drawn, whatever larger maximum its schema allows. A
-   * larger minimum of the schema wins.
+   * Longest string drawn where neither the schema nor the name of the field
+   * describes one, whatever larger maximum the schema allows. A larger minimum
+   * of the schema wins.
    * @default 20
    */
   defaultStringMaxLength?: number;
@@ -129,11 +138,12 @@ export interface MockGeneratorOptions {
    * (see `normalizeSemanticKey`): `first_name` and `firstName` are the same
    * one. A generator may return a string, a number, a bigint, a boolean or a
    * date, used on fields of that type. One given for a built-in key also
-   * serves the names that end with it (`email` for `customerEmail`); any other
-   * key only matches a whole name. `undefined` removes a key.
+   * serves the names that come down to it (`email` for `customerEmail`); any
+   * other key only matches a whole name. `undefined` removes a key.
    *
    * Explicit `fake()` metadata and validator pipes (`v.email()`,
-   * `v.regex()`, `v.minValue()`…) always take precedence.
+   * `v.regex()`, `v.minValue()`…) always take precedence: a generator given
+   * for `email` is not used on a `v.email()`.
    * @default built-in table (DEFAULT_SEMANTICS for strings)
    */
   semantics?:
@@ -174,8 +184,9 @@ export interface MockGenerator<TSchema extends v.GenericSchema> {
    * of the generated object — the first-class way to inject
    * referential-integrity values (existing ids), fixed enums, or any
    * caller-controlled value. They replace fields of the OUTPUT, after every
-   * transformation, and are NOT validated: use the `resolve` option for
-   * validated values, or deeper ones. A schema that may be empty
+   * transformation, are NOT validated, and the other fields do not follow
+   * them: use the `resolve` option for that, or for deeper values. A schema
+   * that may be empty
    * (`nullable`, `optional`) then yields an object; one that outputs anything
    * else than a plain object throws a `MockGenerationError`.
    */

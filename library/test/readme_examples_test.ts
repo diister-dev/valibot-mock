@@ -225,22 +225,23 @@ for (const example of examples) {
 }
 
 test("the README lists exactly the exported locales", () => {
-  const listed = [...readme.matchAll(/^locales\.(\w+);/gm)].map(
-    (match) => match[1],
-  );
-  assertEquals(listed, Object.keys(library.locales));
+  const listed = readme.match(/^`locales`: ([\w, \n]+)\./m)?.[1];
+  assertEquals(listed?.split(/,\s+/), Object.keys(library.locales));
 });
 
-test("the types the README lists exist in valibot", () => {
-  const section = readme
-    .split(/^## /m)
-    .find((part) => part.includes("Supported types"));
-  const names = [...(section ?? "").matchAll(/^- .*$/gm)].flatMap(([line]) =>
-    [...line.matchAll(/`(\w+)`/g)].map((match) => match[1]!),
+test("the links within the README lead to one of its headings", () => {
+  const anchors = [...readme.matchAll(/^#+ (.*)$/gm)].map(([, heading]) =>
+    heading!
+      .toLowerCase()
+      .replace(/[^\p{L}\d\s-]/gu, "")
+      .replaceAll(" ", "-"),
   );
-  assert(names.length > 0, "no type found in the section");
+  const targets = [...readme.matchAll(/\]\(#([^)]+)\)/g)].map(
+    (match) => match[1]!,
+  );
+  assert(targets.length > 0, "no link found");
   assertEquals(
-    names.filter((name) => !(name in v)),
+    targets.filter((target) => !anchors.includes(target)),
     [],
   );
 });

@@ -1,6 +1,7 @@
 /**
  * The whole package but `locales`: without those 17 locales of Faker.js to
- * evaluate, it loads several times faster.
+ * evaluate, it takes a bit more than half the time to import. A bundle is the
+ * same with either: unused locales are left out of it.
  *
  * @example With another locale than English
  * ```ts

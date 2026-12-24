@@ -1,6 +1,9 @@
 /**
  * Generate valid, realistic mock data from Valibot schemas, using Faker.js.
  *
+ * Email addresses look real, and may belong to someone: never send mail to
+ * them.
+ *
  * @example Basic usage
  * ```ts
  * import * as v from "valibot";
@@ -8,13 +11,19 @@
  *
  * const UserSchema = v.object({
  *   firstName: v.string(),
+ *   lastName: v.string(),
  *   age: v.pipe(v.number(), v.integer(), v.minValue(18), v.maxValue(99)),
  *   email: v.pipe(v.string(), v.email()),
  * });
  *
  * const generator = createMockGenerator(UserSchema);
  * console.log(generator.generate());
- * // { firstName: "John", age: 25, email: "john@example.com" }
+ * // {
+ * //   firstName: "Claudine",
+ * //   lastName: "Moore",
+ * //   age: 66,
+ * //   email: "Claudine.Moore18@hotmail.com",
+ * // }
  * console.log(generator.generateMany(3).length); // 3
  * ```
  *

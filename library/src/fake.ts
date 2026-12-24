@@ -14,8 +14,9 @@ const FAKE_GENERATOR = Symbol.for("fake_generator");
  *
  * The value the generator returns is an INPUT of the schema: it is validated,
  * and the transformations of the pipe are applied to it, wherever `fake()`
- * stands in the pipe. A generator that throws, or whose values are never
- * valid, makes the generation throw a `MockGenerationError`.
+ * stands in the pipe. TypeScript does not check its type. A generator that
+ * throws, or whose values are never valid, makes the generation throw a
+ * `MockGenerationError`.
  *
  * @example Basic usage
  * ```ts
