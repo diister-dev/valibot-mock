@@ -42,7 +42,7 @@ const MAX_BARREN = 10;
  * What edits may cost before the last draw to be edited: each counts for the
  * fields it depends on.
  */
-const MAX_COST = 100_000;
+const MAX_COST = 20_000;
 
 /** What is left for the repairs of one node. */
 export interface Budget {
@@ -308,6 +308,7 @@ function* edits(links: Links, tools: Tools, redraws: number): Edits {
   yield* align(links, tools);
   yield* addUp(links, tools);
   yield* derive(links, tools);
+  yield* refer(links, tools);
   // The check may refuse whatever the names suggest.
   yield* drawAnew(links, tools, false, REDRAWS);
 }
@@ -603,6 +604,29 @@ function* derive(
         });
         if (isChanged) yield;
       }
+    }
+  }
+}
+
+/** The items of several lists referring to one: those of an item differ. */
+function* refer({ fields, targets }: Links, { random, write }: Tools): Edits {
+  for (const sources of groupBy(fields, ({ pattern }) => pattern)) {
+    const [first] = sources;
+    const kind = kindOf(contentOf(first!));
+    const others = targets.filter(
+      (field) =>
+        field.pattern !== first!.pattern && kindOf(contentOf(field)) === kind,
+    );
+    if (sources.length < 2 || others.length < 2 || kind === EMPTY) continue;
+    const chosen = new Map<Field, Field>();
+    for (const row of groupBy(others, ({ within }) => within)) {
+      const start = Math.floor(random() * sources.length);
+      for (const [i, field] of row.entries()) {
+        chosen.set(field, sources[(start + i) % sources.length]!);
+      }
+    }
+    if (write(others, (field) => copyDates(contentOf(chosen.get(field)!)))) {
+      yield;
     }
   }
 }

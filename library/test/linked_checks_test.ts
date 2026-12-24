@@ -503,6 +503,12 @@ test("a check on the items of a list is not met by empty ones", () => {
   for (const { lines } of draw(none, 50)) assertEquals(lines, []);
 });
 
+test("the references of a list are found, and it is not emptied", () => {
+  const values = draw(SCHEMAS["a tournament"]!, 100) as { matches: [] }[];
+  const empty = values.filter(({ matches }) => matches.length === 0);
+  assert(empty.length < 10, `${empty.length} empty`);
+});
+
 test("the lines of a long list are repaired at once", () => {
   const line = v.object({ count: v.number(), price: v.number() });
   const schema = v.pipe(
