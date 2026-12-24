@@ -23,6 +23,7 @@ import {
   isScalar,
   layoutOf,
   type PipeItem,
+  setOf,
 } from "./schema.ts";
 import { type Key, UNNAMED, unlinked } from "./semantics.ts";
 import {
@@ -46,11 +47,9 @@ function below(path: string): string {
 }
 
 /** The actions about a size, which values are drawn with. */
-const SIZES = new Set(
-  (
-    "length min_length max_length non_empty empty size min_size max_size " +
-    "entries min_entries max_entries"
-  ).split(" "),
+const SIZES = setOf(
+  "length min_length max_length non_empty empty size min_size max_size " +
+    "entries min_entries max_entries",
 );
 
 /**

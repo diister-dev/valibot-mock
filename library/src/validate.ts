@@ -1,7 +1,7 @@
 /** Parses values, and keeps what the parse says about them. */
 import * as v from "valibot";
 import { messageOf } from "./errors.ts";
-import { HOLDS_OBJECTS, isIdentity } from "./identity.ts";
+import { isIdentity, mayBeObject } from "./identity.ts";
 import { type AnySchema, layoutOf, reaches } from "./schema.ts";
 import { assign, type State } from "./state.ts";
 
@@ -32,7 +32,7 @@ export function createCheck(schema: AnySchema): Check {
 }
 
 function mayHoldDates(schema: AnySchema): boolean {
-  const holds = (one: AnySchema) => HOLDS_OBJECTS.has(layoutOf(one).head.type);
+  const holds = (one: AnySchema) => mayBeObject(layoutOf(one).head);
   return holds(schema) || reaches(schema, holds);
 }
 

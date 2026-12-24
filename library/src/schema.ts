@@ -133,69 +133,41 @@ export function isInert({ kind, type }: PipeItem): boolean {
   );
 }
 
-export const OBJECTS = new Set([
-  "object",
-  "loose_object",
-  "strict_object",
-  "object_with_rest",
-]);
+export const setOf = (names: string): ReadonlySet<string> =>
+  new Set(names.split(" "));
 
-export const TUPLES = new Set([
-  "tuple",
-  "loose_tuple",
-  "strict_tuple",
-  "tuple_with_rest",
-]);
-
+export const OBJECTS = setOf(
+  "object loose_object strict_object object_with_rest",
+);
+export const TUPLES = setOf("tuple loose_tuple strict_tuple tuple_with_rest");
 /** Other schemas whose values are objects of some sort. */
-export const COLLECTIONS = new Set(["array", "record", "map", "set"]);
-
-export const CHOICES = new Set(["union", "variant"]);
+export const COLLECTIONS = setOf("array record map set");
+export const CHOICES = setOf("union variant");
 
 /** Schemas an object accepts to find no value for. */
-const OMITTABLE = new Set(["optional", "nullish", "exact_optional"]);
+const OMITTABLE = setOf("optional nullish exact_optional");
 
 export function isOmittable(schema: AnySchema): boolean {
   return OMITTABLE.has(schema?.type);
 }
 
 /** Wrappers that add an empty case, and those that remove one. */
-export const WIDENING = new Set([
-  "optional",
-  "exact_optional",
-  "undefinedable",
-  "nullable",
-  "nullish",
-]);
-export const NARROWING = new Set([
-  "non_optional",
-  "non_nullable",
-  "non_nullish",
-]);
+export const WIDENING = setOf(
+  "optional exact_optional undefinedable nullable nullish",
+);
+export const NARROWING = setOf("non_optional non_nullable non_nullish");
 
 /** Types whose values depend on nothing but their pipe. */
-export const PLAIN = new Set(["string", "number", "bigint", "boolean", "date"]);
-
+export const PLAIN = setOf("string number bigint boolean date");
+/** Other types whose values may be objects. */
+export const OPEN = setOf(
+  "any unknown file blob instance custom promise function",
+);
 /** Listed one by one: nothing can be told of a type that is not valibot's. */
 const SCALARS = new Set([
   ...PLAIN,
-  "any",
-  "blob",
-  "custom",
-  "enum",
-  "file",
-  "function",
-  "instance",
-  "literal",
-  "nan",
-  "never",
-  "null",
-  "picklist",
-  "promise",
-  "symbol",
-  "undefined",
-  "unknown",
-  "void",
+  ...OPEN,
+  ...setOf("enum literal nan never null picklist symbol undefined void"),
 ]);
 
 /** Whether the schema is known to hold no other one, and to alter nothing. */

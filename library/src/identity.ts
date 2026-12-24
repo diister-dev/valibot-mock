@@ -10,14 +10,18 @@ import {
   type AnySchema,
   CHOICES,
   childrenOf,
+  COLLECTIONS,
   factsOf,
   isAltering,
   isScalar,
   isSchema,
   layoutOf,
+  NARROWING,
   OBJECTS,
+  OPEN,
   type PipeItem,
   safeTarget,
+  TUPLES,
   WIDENING,
 } from "./schema.ts";
 
@@ -71,19 +75,7 @@ function changesNothing(schema: AnySchema): boolean {
  * Other schemas that return what those they hold do. An intersect is none: it
  * merges what its options return.
  */
-const HOLDERS = new Set([
-  "array",
-  "map",
-  "non_nullable",
-  "non_nullish",
-  "non_optional",
-  "record",
-  "set",
-  "loose_tuple",
-  "strict_tuple",
-  "tuple",
-  "tuple_with_rest",
-]);
+const HOLDERS = new Set([...COLLECTIONS, ...NARROWING, ...TUPLES]);
 
 /**
  * Whether what follows the head of a pipe returns the value it is given. An
@@ -102,7 +94,7 @@ function keepsValue(item: PipeItem): boolean {
 function choiceChangesNothing(schema: AnySchema): boolean {
   const holders = optionsOf(schema).filter((option) => {
     const { head } = layoutOf(option);
-    return !isScalar(head) || HOLDS_OBJECTS.has(head.type);
+    return !isScalar(head) || mayBeObject(head);
   });
   return areDisjoint(holders);
 }
@@ -114,15 +106,7 @@ function optionsOf(schema: AnySchema): AnySchema[] {
   );
 }
 
-/** Scalar schemas whose values may be objects. */
-export const HOLDS_OBJECTS = new Set([
-  "any",
-  "unknown",
-  "date",
-  "file",
-  "blob",
-  "instance",
-  "custom",
-  "promise",
-  "function",
-]);
+/** Whether the values of a scalar schema may be objects. */
+export function mayBeObject({ type }: AnySchema): boolean {
+  return type === "date" || OPEN.has(type);
+}

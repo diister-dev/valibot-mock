@@ -3,6 +3,8 @@
  * to, and what the names around it add to the ones that say little alone.
  */
 
+import { setOf } from "./schema.ts";
+
 /** Synonyms that several modules read, without separators. */
 export const FIRST_NAME = "firstname prenom givenname";
 export const LAST_NAME = "lastname surname familyname nomdefamille";
@@ -55,8 +57,6 @@ export function wordsOf(name: string): readonly string[] {
 export function joinedOf(name: string): string {
   return read(name).joined;
 }
-
-const setOf = (keys: string): ReadonlySet<string> => new Set(keys.split(" "));
 
 /** Keys that mean something else, or nothing certain, after another word. */
 const ALONE = setOf(
