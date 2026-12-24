@@ -4,8 +4,8 @@ import type { SemanticGenerator } from "./semantics.ts";
 
 /**
  * Sentinel a `resolve` hook returns to decline a node (falls through to
- * normal generation). Distinct from the internal `VOID`: declining a node
- * and resolving it to an absent optional are different answers.
+ * normal generation). Declining a node and resolving it to `undefined` are
+ * different answers.
  */
 export const SKIP: unique symbol = Symbol("valibot-mock/skip");
 
@@ -23,6 +23,10 @@ export interface ResolveNode {
    * Dot-separated path from the root (`""` at the root), indices included
    * (`"users.0.id"`). Wrapper nodes (`optional`, `union`…) share the path of
    * the value they wrap and are offered first, so the first match wins.
+   *
+   * The values of a record are named by their key (`"scores.alice"`), the
+   * items of a set and the values of a map by their rank (`"tags.0"`). The
+   * keys of a record or a map have the path of the collection.
    */
   path: string;
   /**
@@ -41,15 +45,27 @@ export interface MockGeneratorOptions {
    * Faker configuration
    */
   faker?: {
-    /** Defaults to English when omitted (partial options are merged). */
+    /**
+     * One locale, or several in order of preference. English fills in for
+     * what they lack, and is the default.
+     */
     locale?: LocaleDefinition | LocaleDefinition[];
+    /** The source of entropy, a Mersenne Twister by default. */
     randomizer?: Randomizer;
+    /** Makes the generated values reproducible, dates included. */
     seed?: number;
+    /**
+     * The date that generated dates are drawn around, the "now" of the
+     * generator.
+     * @default 2025-01-01T00:00:00.000Z with a `seed`, so that it gives the
+     * same values over time; the current time otherwise
+     */
+    refDate?: Date | string | number;
   };
 
   /**
    * Maximum number of attempts to generate a valid value for one schema node
-   * before throwing a `MockGenerationError`.
+   * before throwing a `MockGenerationError`. Below 1 means 1.
    * @default 100
    */
   maxAttempts?: number;
@@ -59,20 +75,22 @@ export interface MockGeneratorOptions {
    * `v.ulid()`, `v.hexColor()`…). Each draw is checked against the pattern
    * and the length bounds; when none matches, generation fails at once with a
    * `MockGenerationError` naming the field and the pattern, instead of
-   * retrying the whole value `maxAttempts` times.
+   * retrying the whole value `maxAttempts` times. Below 1 means 1.
    * @default 50
    */
   maxRegexAttempts?: number;
 
   /**
-   * Default maximum length for arrays
+   * Longest array drawn, whatever larger maximum its schema allows. A larger
+   * minimum of the schema wins. Nested recursive schemas get shorter ones.
    * @default 10
    */
   defaultArrayMaxLength?: number;
 
   /**
-   * Default maximum length for randomly generated strings
-   * @default 1048575 (2^20 - 1)
+   * Longest random string drawn, whatever larger maximum its schema allows. A
+   * larger minimum of the schema wins.
+   * @default 20
    */
   defaultStringMaxLength?: number;
 
@@ -80,42 +98,34 @@ export interface MockGeneratorOptions {
    * Semantic field-name generation for plain strings: an entry key like
    * `firstname` or `email` yields a realistic value instead of random
    * alphanumerics. `false` disables the tier entirely; a record EXTENDS or
-   * overrides the built-in table (normalized keys — see
-   * `normalizeSemanticKey`). Explicit `fake()` metadata and validator pipes
-   * (`v.email()`, `v.regex()`…) always take precedence.
+   * overrides the built-in table, and a key set to `undefined` is removed
+   * from it. Keys are normalized (see `normalizeSemanticKey`): `first_name`
+   * and `firstName` are the same one. Explicit `fake()` metadata and
+   * validator pipes (`v.email()`, `v.regex()`…) always take precedence.
    * @default built-in table (DEFAULT_SEMANTICS)
    */
-  semantics?: false | Readonly<Record<string, SemanticGenerator>>;
+  semantics?: false | Readonly<Record<string, SemanticGenerator | undefined>>;
 
   /**
    * Caller-side hook consulted at every node (any depth), ranked above
    * fake() and semantics. Return {@link SKIP} to fall through; a resolved
    * value is validated like generated ones and its subtree is not visited.
+   *
+   * The value is an INPUT of the node's schema: its transformations are
+   * applied to it. `undefined` sets an optional entry to `undefined`, where
+   * the generator would leave it out.
    */
   resolve?: (node: ResolveNode) => unknown;
 }
 
 /**
- * Internal resolved options with Faker instance
- */
-export interface ResolvedMockGeneratorOptions {
-  faker: Faker;
-  maxAttempts: number;
-  maxRegexAttempts: number;
-  defaultArrayMaxLength: number;
-  defaultStringMaxLength: number;
-  /** null = tier disabled; a record = consumer table merged over defaults at resolve time. */
-  semantics: Readonly<Record<string, SemanticGenerator>> | null;
-  /** null = no caller-side hook. */
-  resolve: ((node: ResolveNode) => unknown) | null;
-}
-
-/**
- * Shared generation context between handlers. `path` is the dot-separated
- * location from the root (indices included, `""` at the root) — the same
- * string handed to `resolve` hooks.
+ * What a `fake()` generator is told about the node it generates.
  */
 export interface GenerationContext {
+  /**
+   * Dot-separated location from the root (indices included, `""` at the
+   * root): the same string as {@link ResolveNode.path}.
+   */
   path: string;
 }
 
@@ -126,10 +136,14 @@ export interface MockGenerator<TSchema extends v.GenericSchema> {
   /**
    * Generate a single mocked value based on the schema.
    *
-   * @param overrides For object schemas, values that REPLACE the corresponding
-   * generated top-level fields — the first-class way to inject
+   * @param overrides Values that REPLACE the corresponding top-level fields
+   * of the generated object — the first-class way to inject
    * referential-integrity values (existing ids), fixed enums, or any
-   * caller-controlled value.
+   * caller-controlled value. They replace fields of the OUTPUT, after every
+   * transformation, and are NOT validated: use the `resolve` option for
+   * validated values, or deeper ones. A schema that may be empty
+   * (`nullable`, `optional`) then yields an object; one that outputs anything
+   * else than a plain object throws a `MockGenerationError`.
    */
   generate(overrides?: Partial<v.InferOutput<TSchema>>): v.InferOutput<TSchema>;
 
@@ -148,31 +162,11 @@ export interface MockGenerator<TSchema extends v.GenericSchema> {
 }
 
 /**
- * Symbol used to represent optional values that are not present
- */
-export const VOID = Symbol("void");
-
-/**
- * Type helper for values that can be VOID
- */
-export type MaybeVoid<T> = T | typeof VOID;
-
-/**
- * Symbol used to mark schemas with custom fake generators
- */
-export const FAKE_GENERATOR = Symbol("fake_generator");
-
-/**
- * Type for custom fake generator function
+ * Type for custom fake generator function. Its result is an INPUT of the
+ * schema it is attached to: it is validated, then goes through the
+ * transformations of the schema.
  */
 export type FakeGeneratorFn<T> = (
   faker: Faker,
   context: GenerationContext,
 ) => T;
-
-/**
- * Metadata interface for fake generators
- */
-export interface FakeGeneratorMetadata<T> {
-  [FAKE_GENERATOR]: FakeGeneratorFn<T>;
-}

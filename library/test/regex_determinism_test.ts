@@ -1,8 +1,8 @@
 /**
  * Locks seed-determinism of the regex generation path: every regex-backed
  * value (every mocked identifier) must reproduce identically for the same
- * seed. RandExp draws from `Math.random()` internally, which can silently
- * break that guarantee.
+ * seed. Drawing one character from `Math.random()` would silently break that
+ * guarantee.
  */
 import { test } from "node:test";
 import { assertEquals, assertNotEquals } from "./+assert.ts";

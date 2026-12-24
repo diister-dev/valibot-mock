@@ -28,7 +28,7 @@ test("fake function - preserves generator in metadata", () => {
 
 test("getFakeGenerator - returns null for schema without fake metadata", () => {
   const schema = v.string();
-  const extracted = getFakeGenerator<string>(schema);
+  const extracted = getFakeGenerator(schema);
   assertEquals(extracted, null);
 });
 
@@ -56,6 +56,6 @@ test("getFakeGenerator - extracts generator from schema with fake metadata", () 
     faker.person.firstName();
   const schema = v.pipe(v.string(), fake(generator));
 
-  const extracted = getFakeGenerator<string>(schema);
+  const extracted = getFakeGenerator(schema);
   assertEquals(extracted, generator);
 });

@@ -8,7 +8,6 @@ import {
 } from "./+assert.ts";
 import { createMockGenerator } from "../src/generator.ts";
 import { MockGenerationError } from "../src/errors.ts";
-import { regexToStringMinMax } from "../src/regex-parser.ts";
 
 /**
  * Patterns built from a repeated group: folder paths, slugs, dotted names.
@@ -67,16 +66,8 @@ test("folder paths draw more than the root", () => {
   );
 });
 
-test("the budget keeps nested quantifiers within maxLength", () => {
-  const result = regexToStringMinMax(PATH, 0, 1024, {});
-  assert(result.isExact, "the fitted pattern should fit the bounds");
-  assert(result.actualMaxLength !== null && result.actualMaxLength <= 1024);
-  // The structural minimum of `+` survives the transform.
-  assertEquals(new RegExp(result.transformed).test("//"), false);
-});
-
 test("an unreachable pattern fails fast, naming the field and the pattern", () => {
-  // A lookahead RandExp cannot honour: no draw can ever match.
+  // The lookahead contradicts what follows it: no string can ever match.
   const schema = v.object({
     code: v.pipe(v.string(), v.regex(/^(?=a)b$/)),
   });

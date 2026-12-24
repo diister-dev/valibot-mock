@@ -1,69 +1,49 @@
 /**
+ * Generate valid, realistic mock data from Valibot schemas, using Faker.js.
+ *
  * @example Basic usage
  * ```ts
- * import * v from "valibot";
+ * import * as v from "valibot";
  * import { createMockGenerator } from "@diister/valibot-mock";
  *
  * const UserSchema = v.object({
- *   name: v.string(),
- *   age: v.number(),
- *   email: v.pipe(v.string(), v.email())
+ *   firstName: v.string(),
+ *   age: v.pipe(v.number(), v.integer(), v.minValue(18), v.maxValue(99)),
+ *   email: v.pipe(v.string(), v.email()),
  * });
  *
  * const generator = createMockGenerator(UserSchema);
- * const mockUser = generator.generate();
- * console.log(mockUser); // { name: "John", age: 25, email: "john@example.com" }
+ * console.log(generator.generate());
+ * // { firstName: "John", age: 25, email: "john@example.com" }
+ * console.log(generator.generateMany(3).length); // 3
  * ```
  *
- * @example With custom fake generator
+ * @example With a custom generator on a field
  * ```ts
  * import * as v from "valibot";
- * import { createMockGenerator, fake, locales } from "@diister/valibot-mock";bot Mock Generator - Generate realistic mock data from Valibot schemas
+ * import { createMockGenerator, fake } from "@diister/valibot-mock";
  *
- * This package allows generating valid test data from Valibot schemas
- * using Faker.js to create realistic values.
- *
- * @example Basic usage
- * ```ts
- * import * as v from "valibot";
- * import { createMockGenerator } from "@valibot-mock/core";
- *
- * const UserSchema = v.object({
- *   name: v.string(),
- *   age: v.number(),
- *   email: v.pipe(v.string(), v.email())
+ * const ProductSchema = v.object({
+ *   name: v.pipe(
+ *     v.string(),
+ *     v.maxLength(50),
+ *     fake((faker) => faker.commerce.productName()),
+ *   ),
  * });
  *
- * const generator = createMockGenerator(UserSchema);
- * const mockUser = generator.generate();
- * console.log(mockUser); // { name: "John", age: 25, email: "john@example.com" }
+ * console.log(createMockGenerator(ProductSchema).generate());
  * ```
  *
- * @example With custom fake generator
+ * @example With a locale and a seed
  * ```ts
  * import * as v from "valibot";
- * import { createMockGenerator, fake, locales } from "@valibot-mock/core";
- *
- * const UserSchema = v.object({
- *   name: v.pipe(v.string(), v.maxLength(50), fake((f) => f.person.firstName())),
- *   email: v.pipe(v.string(), v.email(), fake((f) => f.internet.email()))
- * });
- *
- * const generator = createMockGenerator(UserSchema, {
- *   faker: { locale: [locales.fr, locales.en] }
- * });
- * ```
- *
- * @example With custom locale
- * ```ts
  * import { createMockGenerator, locales } from "@diister/valibot-mock";
  *
- * const generator = createMockGenerator(UserSchema, {
- *   faker: {
- *     locale: [locales.fr, locales.en],
- *     seed: 42
- *   }
+ * const generator = createMockGenerator(v.object({ city: v.string() }), {
+ *   faker: { locale: locales.fr, seed: 42 },
  * });
+ *
+ * console.log(generator.generate());
  * ```
  *
  * @module
@@ -72,7 +52,7 @@
 export { createMockGenerator } from "./src/generator.ts";
 
 // Re-export utility types and functions
-export type { VOID, FakeGeneratorFn } from "./src/types.ts";
+export type { FakeGeneratorFn } from "./src/types.ts";
 export { SKIP } from "./src/types.ts";
 export type {
   ResolveNode,
@@ -107,17 +87,17 @@ import {
 } from "@faker-js/faker";
 
 /**
- * Collection of common locale definitions for Faker.js
- * These can be used directly with the MockGeneratorOptions.
+ * Common Faker.js locale definitions, for the `faker.locale` option. Any other
+ * locale of `@faker-js/faker` works there too.
  *
  * @example
- * ```typescript
+ * ```ts
+ * import * as v from "valibot";
  * import { createMockGenerator, locales } from "@diister/valibot-mock";
  *
- * const generator = createMockGenerator(mySchema, {
- *   faker: {
- *     locale: [locales.fr, locales.en]
- *   }
+ * // One locale, or several in order of preference.
+ * createMockGenerator(v.object({ city: v.string() }), {
+ *   faker: { locale: [locales.de, locales.nl] },
  * });
  * ```
  */

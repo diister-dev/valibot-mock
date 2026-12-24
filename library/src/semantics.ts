@@ -64,17 +64,42 @@ export const DEFAULT_SEMANTICS: Readonly<Record<string, SemanticGenerator>> = {
   couleur: (f) => f.color.rgb(),
 };
 
+/** Generators by normalized key. A map: a key may be named `constructor`. */
+export type SemanticTable = ReadonlyMap<string, SemanticGenerator>;
+
+const defaults: SemanticTable = new Map(Object.entries(DEFAULT_SEMANTICS));
+
 /**
- * Resolve the generator for an entry key, custom table first (consumer
- * overrides/extends the defaults), or null when the key carries no known
- * semantic.
+ * The built-in table with the caller's on top, whose keys are normalized as
+ * the entry keys are. A key set to `undefined` is taken out of the table.
  */
-export function resolveSemantic(
-  key: string | undefined,
-  custom?: Readonly<Record<string, SemanticGenerator>>,
-): SemanticGenerator | null {
-  if (!key) return null;
-  const normalized = normalizeSemanticKey(key);
-  if (!normalized) return null;
-  return custom?.[normalized] ?? DEFAULT_SEMANTICS[normalized] ?? null;
+export function createSemanticTable(
+  custom: Readonly<Record<string, SemanticGenerator | undefined>> = {},
+): SemanticTable {
+  const keys = Object.keys(custom);
+  if (keys.length === 0) return defaults;
+  const table = new Map(defaults);
+  for (const key of keys) {
+    const generator = custom[key];
+    const normalized = normalizeSemanticKey(key);
+    // No entry is looked up by a key without a letter from a to z.
+    if (normalized === "") continue;
+    if (generator === undefined) table.delete(normalized);
+    else table.set(normalized, textOnly(key, generator));
+  }
+  return table;
+}
+
+/** Refuses what a generator without types may return. */
+function textOnly(
+  key: string,
+  generator: SemanticGenerator,
+): SemanticGenerator {
+  return (faker) => {
+    const value: unknown = generator(faker);
+    if (typeof value === "string") return value;
+    throw new TypeError(
+      `the semantic generator "${key}" returned ${value === null ? "null" : typeof value} instead of a string`,
+    );
+  };
 }

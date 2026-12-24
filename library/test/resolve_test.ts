@@ -158,3 +158,76 @@ test("resolve — node.faker is the generator's seeded instance (reproducible ho
   assertEquals(a, b);
   for (const row of a) assert(pool.includes(row.ref));
 });
+
+test("resolve — wrappers are offered before what they wrap, with the same path", () => {
+  const offered: string[] = [];
+  createMockGenerator(
+    v.object({ a: v.nonOptional(v.optional(v.lazy(() => v.string()))) }),
+    {
+      resolve: ({ path, schema }) => {
+        offered.push(`${path}:${(schema as { type: string }).type}`);
+        return SKIP;
+      },
+    },
+  ).generate();
+  assertEquals(offered, [
+    ":object",
+    "a:non_optional",
+    "a:optional",
+    "a:lazy",
+    "a:string",
+  ]);
+});
+
+test("resolve — undefined sets an optional entry instead of leaving it out", () => {
+  const schema = v.object({ a: v.optional(v.number()) });
+  const doc = createMockGenerator(schema, {
+    resolve: ({ path }) => (path === "a" ? undefined : SKIP),
+  }).generate();
+  assert("a" in doc);
+  assertEquals(doc.a, undefined);
+});
+
+test("resolve — the constraints of nested pipes are laid out in schema.pipe", () => {
+  const inner = v.pipe(v.string(), v.minLength(2));
+  let types: string[] = [];
+  const schema = v.pipe(v.pipe(inner, v.maxLength(9)), v.title("t"));
+  createMockGenerator(schema, {
+    resolve: (node) => {
+      const { pipe } = node.schema as { pipe: { type: string }[] };
+      types = pipe.map((item) => item.type);
+      return SKIP;
+    },
+  }).generate();
+  assertEquals(types, ["string", "min_length", "max_length", "title"]);
+});
+
+test("resolve — supplies values of types the generator does not know", () => {
+  const schema = v.object({
+    a: {
+      ...v.string(),
+      type: "surprise",
+    } as unknown as v.GenericSchema<string>,
+  });
+  const doc = createMockGenerator(schema, {
+    resolve: ({ path }) => (path === "a" ? "known" : SKIP),
+  }).generate();
+  assertEquals(doc.a, "known");
+});
+
+test("resolve — a branch that fails at one path is still tried at another", () => {
+  const code = v.pipe(
+    v.string(),
+    v.check((text) => text === "CODE"),
+  );
+  const schema = v.pipe(v.array(v.optional(code)), v.length(8));
+  const docs = createMockGenerator(schema, {
+    faker: { seed: 1 },
+    resolve: (node) =>
+      node.path === "7" && (node.schema as { type: string }).type === "string"
+        ? "CODE"
+        : SKIP,
+  }).generateMany(20);
+  assert(docs.every((doc) => doc.slice(0, 7).every((x) => x === undefined)));
+  assert(docs.some((doc) => doc[7] === "CODE"));
+});

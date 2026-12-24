@@ -5,7 +5,7 @@ import { createMockGenerator } from "../src/generator.ts";
 
 /**
  * Tests for regex patterns with exact length constraints.
- * Validates that randexp correctly enforces minLength/maxLength for patterns like /^[0-9]+$/
+ * Validates that the generator enforces minLength/maxLength for patterns like /^[0-9]+$/
  *
  * Real-world use cases:
  * - French SIRET (14 digits) and SIREN (9 digits) identifiers

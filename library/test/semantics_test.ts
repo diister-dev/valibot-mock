@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { assert, assertEquals, assertNotEquals } from "./+assert.ts";
 import * as v from "valibot";
 import { createMockGenerator, fake, locales } from "../mod.ts";
-import { normalizeSemanticKey, resolveSemantic } from "../src/semantics.ts";
+import { createSemanticTable, normalizeSemanticKey } from "../src/semantics.ts";
 
 const personSchema = v.object({
   firstname: v.string(),
@@ -73,11 +73,9 @@ test("semantics — length constraints stay sovereign (truncate long, skip too-s
   ).generate();
   assert(short.firstname.length <= 5);
   // minLength 25: no realistic first name reaches it → random fallback, valid.
-  // (defaultStringMaxLength raised alongside — the fallback's own ceiling; a
-  // minLength above it is a PRE-EXISTING generator limitation, out of scope.)
   const long = createMockGenerator(
     v.object({ firstname: v.pipe(v.string(), v.minLength(25)) }),
-    { faker: { locale: [locales.en], seed: 7 }, defaultStringMaxLength: 30 },
+    { faker: { locale: [locales.en], seed: 7 } },
   ).generate();
   assert(long.firstname.length >= 25);
 });
@@ -111,7 +109,7 @@ test("semantics — custom table extends/overrides defaults; false disables the 
   }).generate();
   assert(custom.displayName.length > 2);
   assert(
-    resolveSemantic("displayName") === null,
+    !createSemanticTable().has(normalizeSemanticKey("displayName")),
     "displayname must NOT be a default (ambiguous)",
   );
 

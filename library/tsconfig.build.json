@@ -17,5 +17,5 @@
     "rewriteRelativeImportExtensions": true
   },
   "include": ["mod.ts", "src"],
-  "exclude": ["test", "scripts", "example.ts", "**/*_test.ts"]
+  "exclude": ["test", "bench", "scripts", "example.ts", "**/*_test.ts"]
 }

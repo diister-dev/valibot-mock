@@ -1,0 +1,339 @@
+/**
+ * One plan per schema: how to draw an input of it, and whether the drawn
+ * values have to be checked. A plan is made once, on first use, and kept as
+ * long as its schema.
+ *
+ * Generation deals in INPUTS: what a node returns is a value its schema
+ * accepts, before any transformation, and the output of the whole document is
+ * computed by one parse at the root (see generator.ts).
+ */
+import { MockGenerationError } from "./errors.ts";
+import { getFakeGenerator, getFakeHint } from "./fake.ts";
+import type { LeafDefaults, PipeItem } from "./leaves.ts";
+import {
+  type AnySchema,
+  isAltering,
+  isSchema,
+  layoutOf,
+  unwrap,
+} from "./schema.ts";
+import { ABSENT, defect, failure, isRecoverable, type State } from "./state.ts";
+import { type FakeGeneratorFn, type ResolveNode, SKIP } from "./types.ts";
+import {
+  causeOf,
+  type Check,
+  createCheck,
+  messageOf,
+  reasonOf,
+  reasonsOf,
+} from "./validate.ts";
+
+/**
+ * Draws an input of a node. `key` is the normalized name of the nearest
+ * enclosing object entry, `mode` the bits of state.ts.
+ */
+export type Draw = (state: State, key: string, mode: number) => unknown;
+
+export interface Plan {
+  readonly schema: AnySchema;
+  readonly draw: Draw;
+  /** Every drawn value passes the whole schema. */
+  readonly proven: boolean;
+  /** Code of the user's transforms the value, and may throw on it. */
+  readonly transforms: boolean;
+  readonly check: Check;
+  /** The generator attached with `fake()`. */
+  readonly fake: FakeGeneratorFn<unknown> | null;
+  /** One attached to a schema that sees a transformed value: worth a try. */
+  readonly hint: FakeGeneratorFn<unknown> | null;
+}
+
+export interface Compiled {
+  draw: Draw;
+  proven: boolean;
+}
+
+/** What compiling a node needs from the rest. */
+export interface Compiler {
+  readonly defaults: Defaults;
+  /** Scalar types without any pipe, already compiled. */
+  readonly bare: Map<string, Compiled>;
+  /** The plan of a schema. Throws when there is no schema to draw from. */
+  readonly plan: (schema: AnySchema, state: State) => Plan;
+  /**
+   * The same for a child, made on first use: a recursive schema has no
+   * bottom.
+   */
+  readonly child: (schema: AnySchema) => (state: State) => Plan;
+}
+
+/** The options a plan depends on. */
+export interface Defaults extends LeafDefaults {
+  defaultArrayMaxLength: number;
+}
+
+/** Makes the way to draw from a type of schema. */
+export type Compile = (
+  head: AnySchema,
+  items: readonly PipeItem[],
+  compiler: Compiler,
+) => Compiled;
+
+export function createPlan(
+  schema: AnySchema,
+  compile: Compile,
+  compiler: Compiler,
+): Plan {
+  const { head, items } = layoutOf(schema);
+  const { draw, proven } = compile(head, items, compiler);
+  return {
+    schema,
+    draw,
+    proven,
+    transforms: items.some(isAltering),
+    check: createCheck(schema),
+    fake: getFakeGenerator(schema),
+    hint: getFakeHint(schema),
+  };
+}
+
+export function assertUsable(schema: AnySchema, state: State): void {
+  if (!isSchema(schema)) {
+    throw defect(
+      failure(state, "missing", `expected a schema, received ${typeof schema}`),
+    );
+  }
+  if (schema.async) {
+    throw defect(
+      failure(
+        state,
+        schema.type,
+        "async schemas are not supported, use the sync version of the schema",
+      ),
+    );
+  }
+}
+
+/** The value of one node: the hooks' when they supply one, or a drawn one. */
+export function run(
+  plan: Plan,
+  state: State,
+  key: string,
+  mode: number,
+): unknown {
+  if (
+    state.options.resolve !== null ||
+    plan.fake !== null ||
+    plan.hint !== null
+  ) {
+    const supplied = askHooks(plan, state);
+    if (supplied !== SKIP) return supplied;
+  }
+  return plan.proven && !(plan.transforms && state.memory.distrust)
+    ? plan.draw(state, key, mode)
+    : drawChecked(plan, state, key, mode);
+}
+
+/**
+ * Refused draws allowed below one outermost checked node. Checked nodes
+ * nested in one another multiply their attempts: this bounds the product.
+ */
+const MAX_REFUSALS = 500_000;
+
+function drawChecked(
+  plan: Plan,
+  state: State,
+  key: string,
+  mode: number,
+): unknown {
+  const { maxAttempts } = state.options;
+  if (state.nesting++ === 0) state.refusals = 0;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // What the draw throws is not retried: the node below did already.
+    const value = plan.draw(state, key, mode);
+    // An entry left out is not parsed by its object either.
+    if (value === ABSENT || plan.check(state, value)) {
+      state.nesting--;
+      return value;
+    }
+    if (++state.refusals > MAX_REFUSALS) break;
+  }
+  throw exhausted(plan, state);
+}
+
+export function exhausted(plan: Plan, state: State): MockGenerationError {
+  const { maxAttempts } = state.options;
+  const reason = reasonOf(state.refusal);
+  return new MockGenerationError(
+    `Max attempts reached for schema type: ${plan.schema.type} at "${state.path}"` +
+      ` (${maxAttempts} attempts)${reason ? `: ${reason}` : ""}` +
+      " ; give the field a fake() or a resolve() hook",
+    {
+      path: state.path,
+      schemaType: plan.schema.type,
+      cause: causeOf(state.refusal),
+    },
+  );
+}
+
+/** Asks the caller, then the schema's author. {@link SKIP}: neither knows. */
+function askHooks(plan: Plan, state: State): unknown {
+  const { resolve } = state.options;
+  if (resolve !== null) {
+    const value = callResolve(plan, resolve, state);
+    if (value !== SKIP) {
+      if (plan.check(state, value)) return supplied(value, state);
+      throw hookError(
+        plan,
+        state,
+        `resolve() returned an invalid value at path "${state.path}"`,
+        reasonsOf(state.refusal),
+        causeOf(state.refusal),
+      );
+    }
+  }
+  const { fake, hint } = plan;
+  if (fake !== null) return drawFake(plan, fake, state);
+  if (hint !== null) {
+    const value = callFake(plan, hint, state);
+    if (plan.check(state, value)) return supplied(value, state);
+  }
+  return SKIP;
+}
+
+function drawFake(
+  plan: Plan,
+  fake: FakeGeneratorFn<unknown>,
+  state: State,
+): unknown {
+  const { maxAttempts } = state.options;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const value = callFake(plan, fake, state);
+    if (plan.check(state, value)) return supplied(value, state);
+  }
+  throw hookError(
+    plan,
+    state,
+    `fake() returned no valid value in ${maxAttempts} attempts at path "${state.path}"`,
+    reasonOf(state.refusal),
+    causeOf(state.refusal),
+  );
+}
+
+function callResolve(
+  plan: Plan,
+  resolve: (node: ResolveNode) => unknown,
+  state: State,
+): unknown {
+  const { path, faker } = state;
+  try {
+    return resolve({ schema: unwrap(plan.schema), path, faker });
+  } catch (error) {
+    throw hookThrew(plan, state, "resolve()", error);
+  }
+}
+
+function callFake(
+  plan: Plan,
+  fake: FakeGeneratorFn<unknown>,
+  state: State,
+): unknown {
+  try {
+    return fake(state.faker, { path: state.path });
+  } catch (error) {
+    throw hookThrew(plan, state, "fake()", error);
+  }
+}
+
+function hookThrew(
+  plan: Plan,
+  state: State,
+  hook: string,
+  error: unknown,
+): MockGenerationError {
+  const what = `${hook} threw at path "${state.path}"`;
+  return hookError(plan, state, what, messageOf(error), error);
+}
+
+/** The caller's code is at fault: no other branch may hide it. */
+function hookError(
+  plan: Plan,
+  state: State,
+  what: string,
+  why: string,
+  cause: unknown,
+): MockGenerationError {
+  const schemaType: string = plan.schema.type;
+  return defect(
+    new MockGenerationError(`${what} (schema type "${schemaType}"): ${why}`, {
+      path: state.path,
+      schemaType,
+      cause,
+    }),
+  );
+}
+
+function supplied(value: unknown, state: State): unknown {
+  if (typeof value === "object" && value !== null) state.foreign = true;
+  return value;
+}
+
+/** What {@link attempt} returns when the branch has no value. */
+export const FAILED = Symbol("failed");
+
+/** Failures of a branch before it is not tried any more. */
+const MAX_FAILURES = 3;
+
+/**
+ * Draws from a branch that has an alternative. Its failure is an answer, not
+ * an error, unless it comes from a mistake that must not go unnoticed.
+ */
+export function attempt(
+  plan: Plan,
+  state: State,
+  key: string,
+  mode: number,
+): unknown {
+  const { path, depth, nesting } = state;
+  try {
+    return run(plan, state, key, mode);
+  } catch (error) {
+    recover(error, state, plan, path, depth, nesting);
+    return FAILED;
+  }
+}
+
+/**
+ * Resumes at a node after `branch`, which it can do without, threw. Throws
+ * again what must not go unnoticed.
+ */
+export function recover(
+  error: unknown,
+  state: State,
+  branch: Plan,
+  path: string,
+  depth: number,
+  nesting: number,
+): void {
+  if (!isRecoverable(error)) throw error;
+  state.path = path;
+  state.depth = depth;
+  state.nesting = nesting;
+  state.lastFailure = error;
+  const { failed } = state.memory;
+  failed.set(branch, (failed.get(branch) ?? 0) + 1);
+}
+
+/**
+ * Whether a branch failed too often to be worth another attempt. A `resolve`
+ * hook answers differently from one place to the next: with one, nothing can
+ * be told in advance.
+ */
+export function isHopeless(plan: Plan, state: State): boolean {
+  const { failed } = state.memory;
+  return (
+    failed.size > 0 &&
+    state.options.resolve === null &&
+    (failed.get(plan) ?? 0) >= MAX_FAILURES
+  );
+}

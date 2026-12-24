@@ -42,8 +42,7 @@
   },
   "dependencies": {
     "@eslint-community/regexpp": "^4.12.2",
-    "@faker-js/faker": "^10.0.0",
-    "randexp": "^0.5.3"
+    "@faker-js/faker": "^10.0.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.12",
@@ -61,6 +60,7 @@
     "lint": "biome lint .",
     "fmt": "biome format --write .",
     "fmt:check": "biome format .",
-    "test": "bun test"
+    "test": "bun test",
+    "bench": "bun bench/bench.ts"
   }
 }

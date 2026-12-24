@@ -21,5 +21,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["mod.ts", "src", "test", "scripts", "example.ts"]
+  "include": ["mod.ts", "src", "test", "bench", "scripts", "example.ts"]
 }
