@@ -3,7 +3,6 @@ import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import type { ResolvedOptions } from "./options.ts";
 import { randomOf } from "./random.ts";
-import type { Refused } from "./repair.ts";
 import type { Refusal } from "./validate.ts";
 
 /** An object entry left out, as opposed to one set to `undefined`. */
@@ -42,8 +41,8 @@ export interface Memory {
    * some is then parsed on its own.
    */
   distrust: boolean;
-  /** By plan, those whose latest draw was refused. */
-  readonly refused: Map<object, Refused>;
+  /** By plan, the refusals since a draw was last accepted. */
+  readonly refused: Map<object, number>;
 }
 
 export interface State {

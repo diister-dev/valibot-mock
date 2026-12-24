@@ -4,7 +4,6 @@
  * decide of its answer.
  */
 import { shapeOf } from "./coherence.ts";
-import type { Plan } from "./plan.ts";
 import {
   type AnySchema,
   CHOICES,
@@ -24,7 +23,7 @@ export interface Issue {
   type: string;
   requirement?: unknown;
   input: unknown;
-  path?: { key: unknown; input: unknown }[];
+  path?: { key: unknown; input: unknown }[] | undefined;
 }
 
 /** The checks that apply to the value of a schema as a whole. */
@@ -35,12 +34,18 @@ export function itemsOf(schema: AnySchema): readonly PipeItem[] {
     : items;
 }
 
-/** The checks an issue may come from: one, unless they cannot be told apart. */
-export function sourcesOf(pipe: readonly PipeItem[], issue: Issue): PipeItem[] {
-  return pipe.filter(
-    ({ type, requirement }) =>
-      type === issue.type && requirement === issue.requirement,
-  );
+/** Whether an issue may come from an item: some cannot be told apart. */
+const isSource =
+  (issue: Issue) =>
+  ({ type, requirement }: PipeItem): boolean =>
+    type === issue.type && requirement === issue.requirement;
+
+/** Where in a pipe the check of an issue is; -1: elsewhere. */
+export function stageOf(
+  pipe: readonly PipeItem[],
+  issue: Issue | undefined,
+): number {
+  return issue === undefined ? -1 : pipe.findIndex(isSource(issue));
 }
 
 /** Stands for every index of an array, or every key of an object. */
@@ -83,7 +88,7 @@ export function watch(
   };
   // The value as the check sees it, after the transformations before it.
   const seen = issue.path ? issue.path[0]?.input : issue.input;
-  for (const item of sourcesOf(pipe, issue)) {
+  for (const item of pipe.filter(isSource(issue))) {
     try {
       const run = item["~run"] as (dataset: unknown, config: unknown) => void;
       run.call(item, { typed: true, value: spy(seen ?? value, []) }, {});
@@ -129,7 +134,6 @@ export interface List {
 
 /** What a check links. */
 export interface Links {
-  plan: Plan;
   /** In the order the check reads them. */
   fields: Field[];
   /** Those that may change. */
@@ -146,7 +150,7 @@ export interface Links {
 }
 
 export function createLinks(
-  plan: Plan,
+  schema: AnySchema,
   state: State,
   key: Key,
   value: object,
@@ -158,7 +162,7 @@ export function createLinks(
   const lists = new Map<unknown[], string>();
   const root = { path, pattern: "", key };
   const look = (keys: Keys) => {
-    const fields = fieldsAt(plan.schema, value, keys, root, lists, state);
+    const fields = fieldsAt(schema, value, keys, root, lists, state);
     for (const field of fields) found.set(field.path, field);
     return fields.map((field) => field.path);
   };
@@ -178,7 +182,6 @@ export function createLinks(
   const named = free.filter((field) => names.has(field.path));
   const others = free.filter((field) => !names.has(field.path));
   return {
-    plan,
     fields,
     free,
     named,
@@ -191,7 +194,7 @@ export function createLinks(
 const NONE: ReadonlySet<string> = new Set();
 
 /** The paths of what holds the node at `path`, the root as an empty one. */
-export function above(path: string): string[] {
+function above(path: string): string[] {
   const paths = path === "" ? [] : [""];
   for (let i = path.indexOf("."); i >= 0; i = path.indexOf(".", i + 1)) {
     paths.push(path.slice(0, i));

@@ -419,9 +419,9 @@ test("a hopeless check costs little more than its attempts", () => {
     from: v.date(),
     to: v.date(),
   });
-  // It reads nothing, which takes three calls to know: nothing is edited.
+  // It reads nothing, which takes two calls to know: nothing is edited.
   const blind = v.check<any, string>(() => ++calls === 0, "refused");
-  assertEquals(count(v.pipe(row, blind)), 103);
+  assertEquals(count(v.pipe(row, blind)), 102);
   const reading = v.check<any, string>((value) => {
     calls++;
     return JSON.stringify(value) === "";
