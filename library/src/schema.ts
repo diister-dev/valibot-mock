@@ -237,6 +237,7 @@ export function safeTarget(schema: AnySchema): AnySchema | undefined {
 export function childrenOf(schema: AnySchema): AnySchema[] {
   const { head } = layoutOf(schema);
   const { type } = head;
+  if (isScalar(head)) return [];
   const children: AnySchema[] = [];
   if (OBJECTS.has(type)) {
     for (const name of entryNames(head)) children.push(head.entries[name]);

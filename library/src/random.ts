@@ -11,22 +11,11 @@ export type Random = () => number;
  */
 export function createRandomizer(): Randomizer {
   const state = new Int32Array(624);
-  let index = 624;
+  let index = 0;
   let seed: number | undefined = Math.ceil(Math.random() * (2 ** 53 - 1));
   // Array seeds are rare: left to faker's own implementation.
   let fallback: Faker | null = null;
 
-  const twist = () => {
-    for (let i = 0; i < 624; i++) {
-      const next = state[i === 623 ? 0 : i + 1]!;
-      const y = (state[i]! & 0x80000000) | (next & 0x7fffffff);
-      state[i] =
-        state[i < 227 ? i + 397 : i - 227]! ^
-        (y >>> 1) ^
-        (-(y & 1) & 0x9908b0df);
-    }
-    index = 0;
-  };
   const start = () => {
     let word = seed! | 0;
     state[0] = word;
@@ -35,11 +24,19 @@ export function createRandomizer(): Randomizer {
       state[i] = word;
     }
     seed = undefined;
-    index = 624;
+    index = 0;
   };
+  // Renews one word per draw rather than all of them every 624: most
+  // generators draw a few dozen numbers.
   const draw = () => {
-    if (index === 624) twist();
-    let y = state[index++]!;
+    const i = index;
+    index = i === 623 ? 0 : i + 1;
+    const mixed = (state[i]! & 0x80000000) | (state[index]! & 0x7fffffff);
+    let y =
+      state[i < 227 ? i + 397 : i - 227]! ^
+      (mixed >>> 1) ^
+      (-(mixed & 1) & 0x9908b0df);
+    state[i] = y;
     y ^= y >>> 11;
     y ^= (y << 7) & 0x9d2c5680;
     y ^= (y << 15) & 0xefc60000;
