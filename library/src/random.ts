@@ -1,5 +1,5 @@
-import type { Faker, Randomizer } from "@faker-js/faker";
-import { Faker as FakerClass } from "./faker.ts";
+import type { Randomizer } from "@faker-js/faker";
+import { Faker } from "./faker.ts";
 
 /** Yields numbers in [0, 1), each call consuming one draw. */
 export type Random = () => number;
@@ -58,7 +58,7 @@ export function createRandomizer(): Randomizer {
         fallback = null;
         seed = value;
       } else {
-        fallback = new FakerClass({ locale: {} });
+        fallback = new Faker({ locale: {} });
         fallback.seed(value);
       }
     },

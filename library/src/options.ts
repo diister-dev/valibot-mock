@@ -1,5 +1,5 @@
 /** Checks the options of a generator, and builds what they describe. */
-import type { Faker as FakerInstance, LocaleDefinition } from "@faker-js/faker";
+import type { LocaleDefinition } from "@faker-js/faker";
 import { english, Faker } from "./faker.ts";
 import { createRandomizer } from "./random.ts";
 import { createSemanticTable, type SemanticTable } from "./semantics.ts";
@@ -104,7 +104,7 @@ const SEEDED_REF_DATE = Date.UTC(2025, 0, 1);
 
 export function createFaker(
   options: MockGeneratorOptions["faker"] = {},
-): FakerInstance {
+): Faker {
   const { locale, randomizer, seed, refDate } = options;
   const faker = new Faker({
     locale: localeChain(locale),

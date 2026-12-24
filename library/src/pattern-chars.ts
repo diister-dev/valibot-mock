@@ -4,6 +4,7 @@
  * matches. Escapes, negations, properties, set operations and case folding are
  * therefore never re-implemented here.
  */
+import { ALPHANUMERICS } from "./random.ts";
 
 /** One condition a character must meet. */
 interface Matcher {
@@ -40,7 +41,8 @@ const textOf = (codes: readonly number[]): string => {
 };
 
 const PRINTABLE = textOf(range(0x20, 0x7e));
-const ALNUM = [...PRINTABLE].filter((c) => /[A-Za-z0-9]/.test(c));
+/** In the order of their codes. */
+const ALNUM = [...ALPHANUMERICS].sort();
 const VISIBLE = /[\p{L}\p{N}\p{P}\p{S}]/gu;
 
 const MAX_MEMBERS = 128;
@@ -121,7 +123,8 @@ function weigh(members: readonly string[]): readonly string[] {
   return table;
 }
 
-const LOOSE = weigh([...PRINTABLE]);
+/** Any printable text. Built on first use. */
+let loose: readonly string[] | undefined;
 
 function makeClass(
   key: string,
@@ -394,7 +397,7 @@ export class CharTable {
 
   /** Lets free text hold punctuation too. */
   loosen(): void {
-    this.tables[ANY] = LOOSE;
+    this.tables[ANY] = loose ??= weigh([...PRINTABLE]);
   }
 
   /** Marks the current classes as the pattern's own; later ones are derived. */
