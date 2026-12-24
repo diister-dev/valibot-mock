@@ -163,6 +163,7 @@ function createCompiler(sizes: Omit<Defaults, "compileNested">): Compiler {
 
 const NESTED_OPTIONS = {
   maxAttempts: 100,
+  optionalProbability: null,
   semantics: null,
   resolve: null,
 } as const;

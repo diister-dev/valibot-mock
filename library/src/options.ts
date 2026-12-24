@@ -8,6 +8,8 @@ import type { MockGeneratorOptions, ResolveNode } from "./types.ts";
 /** What drawing a value reads from the options. */
 export interface ResolvedOptions {
   readonly maxAttempts: number;
+  /** null: the usual one of each type. */
+  readonly optionalProbability: number | null;
   /** null: names say nothing. */
   readonly semantics: SemanticTable | null;
   /** null: no hook. */
@@ -25,6 +27,7 @@ export interface Sizes {
 export function resolveOptions(options: MockGeneratorOptions): ResolvedOptions {
   return {
     maxAttempts: readAttempts(options, "maxAttempts", 100),
+    optionalProbability: readProbability(options),
     semantics:
       options.semantics === false
         ? null
@@ -62,6 +65,16 @@ function readAttempts(
 ): number {
   const { [name]: value = fallback } = options;
   return Math.max(1, Math.floor(readFinite(name, value)));
+}
+
+function readProbability({
+  optionalProbability: value,
+}: MockGeneratorOptions): number | null {
+  if (value === undefined) return null;
+  if (readFinite("optionalProbability", value) >= 0 && value <= 1) return value;
+  throw new RangeError(
+    `Invalid option "optionalProbability": expected a number from 0 to 1, received ${value}`,
+  );
 }
 
 function readSize(

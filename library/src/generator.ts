@@ -58,6 +58,11 @@ export function createMockGenerator<TSchema extends v.GenericSchema>(
       | Partial<v.InferOutput<TSchema>>
       | ((index: number) => Partial<v.InferOutput<TSchema>>),
   ): v.InferOutput<TSchema>[] {
+    if (!Number.isInteger(count) || count < 0) {
+      throw new RangeError(
+        `Invalid count: expected a whole number of values, received ${count}`,
+      );
+    }
     return Array.from({ length: count }, (_unused, index) =>
       generate(typeof overrides === "function" ? overrides(index) : overrides),
     );

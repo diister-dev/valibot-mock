@@ -97,6 +97,16 @@ export interface MockGeneratorOptions {
   defaultStringMaxLength?: number;
 
   /**
+   * How likely what may be `undefined` or left out (`optional`,
+   * `exactOptional`, `undefinedable`, `nullish`) is given a value, from 0 to
+   * 1: with 1 every optional field is there, with 0 none is. A preference
+   * only: a check may need something else, and recursive schemas stop where
+   * they do without it.
+   * @default 0.5, and 1/3 for `nullish`
+   */
+  optionalProbability?: number;
+
+  /**
    * Semantic field-name generation: an entry key like `firstname`, `price` or
    * `createdAt` yields a realistic value, and the fields of one object agree
    * with each other (an email address made from the name, an end after its
@@ -161,6 +171,7 @@ export interface MockGenerator<TSchema extends v.GenericSchema> {
   /**
    * Generate multiple mocked values.
    *
+   * @param count How many: a whole number, or else a `RangeError` is thrown.
    * @param overrides Applied to every item, or a function producing per-index
    * overrides (e.g. a distinct existing id per row).
    */

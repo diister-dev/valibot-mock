@@ -219,6 +219,8 @@ interface MockGeneratorOptions {
   maxRegexAttempts?: number;        // Max draws for a regex-backed string (default: 50)
   defaultArrayMaxLength?: number;   // Max array size (default: 10; 5 for sets, maps and records)
   defaultStringMaxLength?: number;  // Max random string size (default: 20)
+  optionalProbability?: number;     // How often optional fields are there, 0 to 1
+                                    // (default: 0.5, 1/3 for `nullish`)
 
   // Realistic values for recognised field names — see "Semantic field names".
   // `false` disables the tier; a record extends or overrides the built-in table.
@@ -235,8 +237,11 @@ A larger minimum written in the schema wins over the two `default…MaxLength`
 options; a larger maximum does not make values longer. When
 `defaultArrayMaxLength` is given, it applies to sets, maps and records too.
 
-A numeric option that is `NaN` or infinite, a negative size or an invalid
-`refDate` throws a `RangeError`. Fewer than 1 attempt means 1.
+`optionalProbability: 1` gives full values, for a fixture or a preview, and `0`
+minimal ones. Checks and recursive schemas come first.
+
+A numeric option that is `NaN` or infinite, a negative size, a probability out of
+range or an invalid `refDate` throws a `RangeError`. Fewer than 1 attempt means 1.
 
 #### Returns
 

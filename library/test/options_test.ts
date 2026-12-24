@@ -19,6 +19,9 @@ const INVALID: [name: string, options: MockGeneratorOptions][] = [
   ],
   ["defaultStringMaxLength", { defaultStringMaxLength: Number.NaN }],
   ["defaultStringMaxLength", { defaultStringMaxLength: "9" as never }],
+  ["optionalProbability", { optionalProbability: 1.5 }],
+  ["optionalProbability", { optionalProbability: -0.1 }],
+  ["optionalProbability", { optionalProbability: Number.NaN }],
   ["faker.seed", { faker: { seed: Number.NaN } }],
   ["faker.refDate", { faker: { refDate: "not a date" } }],
 ];
@@ -58,6 +61,68 @@ test("the default caps give way to a larger minimum of the schema", () => {
   assert(value.list.length >= 15);
   assertEquals(value.free, []);
   assertEquals(value.set.size, 0);
+});
+
+test("optionalProbability decides of what may be left out", () => {
+  const text = v.string();
+  interface Tree {
+    text?: string | undefined;
+    next?: Tree | undefined;
+  }
+  const tree: v.GenericSchema<Tree> = v.object({
+    text: v.optional(text),
+    next: v.optional(v.lazy(() => tree)),
+  });
+  const schema = v.object({
+    a: v.optional(text),
+    b: v.exactOptional(text),
+    c: v.undefinedable(text),
+    d: v.nullish(text),
+    e: v.object({ f: v.optional(text), g: v.optional(v.never()) }),
+    tree,
+  });
+  const present = (optionalProbability: number) =>
+    createMockGenerator(schema, {
+      optionalProbability,
+      faker: { seed: 1 },
+    })
+      .generateMany(300)
+      .map(({ a, b, c, d, e }) => [a, b, c, d, e.f])
+      .map((all) => all.filter((one) => typeof one === "string").length);
+  assertEquals(new Set(present(1)), new Set([5]));
+  assertEquals(new Set(present(0)), new Set([0]));
+  const mean = present(0.8).reduce((a, b) => a + b, 0) / 300 / 5;
+  assert(Math.abs(mean - 0.8) < 0.05, `${mean}`);
+});
+
+test("a check wins over optionalProbability", () => {
+  const some = v.object({
+    a: v.optional(v.string()),
+    b: v.optional(v.string()),
+    c: v.optional(v.string()),
+  });
+  const count = (input: object) => Object.keys(input).length;
+  for (const optionalProbability of [0, 1]) {
+    for (const wanted of [0, 1, 3]) {
+      const schema = v.pipe(
+        some,
+        v.check((input) => count(input) === wanted),
+      );
+      const options = { optionalProbability, faker: { seed: 1 } };
+      const generator = createMockGenerator(schema, options);
+      for (const value of generator.generateMany(20)) {
+        assertEquals(count(value), wanted);
+      }
+    }
+  }
+});
+
+test("generateMany() refuses a count that is not one", () => {
+  const generator = createMockGenerator(v.string());
+  assertEquals(generator.generateMany(0), []);
+  for (const count of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assertThrows(() => generator.generateMany(count), RangeError, `${count}`);
+  }
 });
 
 test("defaultArrayMaxLength applies to other collections once given", () => {

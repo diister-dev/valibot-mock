@@ -52,6 +52,16 @@ const EMPTY_SHARE: Record<string, number> = {
   nullish: 2 / 3,
 };
 
+/** The same as the caller wants it, until too many values are refused. */
+function shareOf(type: string, { options, effort }: State): number {
+  const { optionalProbability, maxAttempts } = options;
+  return optionalProbability === null ||
+    type === "nullable" ||
+    effort >= maxAttempts / 2
+    ? (EMPTY_SHARE[type] ?? 0.5)
+    : 1 - optionalProbability;
+}
+
 /** `optional`, `undefinedable`, `nullable`, `nullish`, `exact_optional`. */
 export const compileWidening: Compile = (head, items, compiler, schema) => {
   const { type } = head;
@@ -59,7 +69,6 @@ export const compileWidening: Compile = (head, items, compiler, schema) => {
   const usable = lazily(() => emptyValuesOf(schema));
   const omissible = lazily(() => canBeMissing(schema));
   const recursive = lazily(() => heightOf(head.wrapped) > 0);
-  const share = EMPTY_SHARE[type] ?? 0.5;
   return {
     proven: isUnchecked(items),
     draw: (state, key, mode) => {
@@ -67,7 +76,10 @@ export const compileWidening: Compile = (head, items, compiler, schema) => {
       const inner = mode & ~MAY_OMIT;
       const plan = (wrapped ??= compiler.plan(head.wrapped, state));
       if (empty === NONE) return run(plan, state, key, inner);
-      if ((isTight(state) && recursive()) || state.random() < share) {
+      if (
+        (isTight(state) && recursive()) ||
+        state.random() < shareOf(type, state)
+      ) {
         return empty;
       }
       if (isPassedOver(state, plan)) return empty;
