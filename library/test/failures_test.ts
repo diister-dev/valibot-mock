@@ -125,10 +125,12 @@ const FAILURES: Record<string, Failure> = {
     cause: "boom",
     options: { resolve: ({ path }) => (path === "a" ? boom() : SKIP) },
   },
-  "semantic generator without a string": {
+  "semantic generator without a value": {
     schema: v.string(),
     message: 'the semantic generator "a" returned undefined',
-    cause: 'the semantic generator "a" returned undefined instead of a string',
+    cause:
+      'the semantic generator "a" returned undefined instead of a string, ' +
+      "a number, a bigint, a boolean or a valid date",
     options: { semantics: { a: (() => undefined) as never } },
   },
 };

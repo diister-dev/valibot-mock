@@ -35,6 +35,7 @@ import {
   type PipeItem,
   PLAIN,
 } from "./schema.ts";
+import type { Meaning } from "./semantics.ts";
 import {
   createMemory,
   createState,
@@ -123,16 +124,22 @@ function createScalar(
       },
     };
   }
-  // Only a plain string can take its meaning from the name of its entry.
-  const named = type === "string";
   return {
     proven: leaf.proven,
     draw: (state, key) => {
       const { semantics } = state.options;
-      const semantic =
-        named && semantics !== null ? (semantics.get(key) ?? null) : null;
+      let meaning: Meaning | null = null;
+      let linked: Meaning | null = null;
+      if (leaf.named && semantics !== null && !state.unnamed) {
+        meaning = semantics.get(key);
+        if (state.link !== null && state.link.key === key) {
+          linked = state.link.meaning;
+          // For one value: the items of an array would all be the same.
+          state.link = null;
+        }
+      }
       try {
-        return leaf.draw(state.faker, state.path, semantic);
+        return leaf.draw(state.faker, state.path, meaning, linked);
       } catch (error) {
         const failed = error as MockGenerationError;
         // Something broke: that is not the same as having no value.

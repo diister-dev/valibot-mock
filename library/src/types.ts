@@ -1,6 +1,6 @@
 import type * as v from "valibot";
 import type { LocaleDefinition, Faker, Randomizer } from "@faker-js/faker";
-import type { SemanticGenerator } from "./semantics.ts";
+import type { SemanticGenerator, SemanticValue } from "./semantics.ts";
 
 /**
  * Sentinel a `resolve` hook returns to decline a node (falls through to
@@ -97,16 +97,25 @@ export interface MockGeneratorOptions {
   defaultStringMaxLength?: number;
 
   /**
-   * Semantic field-name generation for plain strings: an entry key like
-   * `firstname` or `email` yields a realistic value instead of random
-   * alphanumerics. `false` disables the tier entirely; a record EXTENDS or
-   * overrides the built-in table, and a key set to `undefined` is removed
-   * from it. Keys are normalized (see `normalizeSemanticKey`): `first_name`
-   * and `firstName` are the same one. Explicit `fake()` metadata and
-   * validator pipes (`v.email()`, `v.regex()`…) always take precedence.
-   * @default built-in table (DEFAULT_SEMANTICS)
+   * Semantic field-name generation: an entry key like `firstname`, `price` or
+   * `createdAt` yields a realistic value, and the fields of one object agree
+   * with each other (an email address made from the name, an end after its
+   * start). `false` disables all of it.
+   *
+   * A record EXTENDS or overrides the built-in table. Its keys are normalized
+   * (see `normalizeSemanticKey`): `first_name` and `firstName` are the same
+   * one. A generator may return a string, a number, a bigint, a boolean or a
+   * date, used on fields of that type. One given for a built-in key also
+   * serves the names that end with it (`email` for `customerEmail`); any other
+   * key only matches a whole name. `undefined` removes a key.
+   *
+   * Explicit `fake()` metadata and validator pipes (`v.email()`,
+   * `v.regex()`, `v.minValue()`…) always take precedence.
+   * @default built-in table (DEFAULT_SEMANTICS for strings)
    */
-  semantics?: false | Readonly<Record<string, SemanticGenerator | undefined>>;
+  semantics?:
+    | false
+    | Readonly<Record<string, SemanticGenerator<SemanticValue> | undefined>>;
 
   /**
    * Caller-side hook consulted at every node (any depth), ranked above

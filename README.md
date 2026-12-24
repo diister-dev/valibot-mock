@@ -220,7 +220,9 @@ interface MockGeneratorOptions {
 
   // Realistic values for recognised field names — see "Semantic field names".
   // `false` disables the tier; a record extends or overrides the built-in table.
-  semantics?: false | Readonly<Record<string, SemanticGenerator | undefined>>;
+  semantics?:
+    | false
+    | Readonly<Record<string, SemanticGenerator<SemanticValue> | undefined>>;
 
   // Caller-side hook consulted at every node — see "The resolve hook".
   resolve?: (node: ResolveNode) => unknown;
@@ -336,9 +338,28 @@ options separately.
 
 ### Semantic field names
 
-Plain strings are generated from their field name when it is recognised, so a
-`firstname` entry yields a name rather than random characters. Keys are
-normalised — `first_name`, `First-Name` and `firstName` all match `firstname`.
+Values follow the name of their field when it is recognised, in English or in
+French: `firstName` yields a name, `price` an amount with two decimals,
+`expiresAt` a date to come. This applies to strings, numbers, bigints, dates and
+ISO date strings, and never against the schema: a value its validations refuse
+is not used.
+
+- Keys are normalised: `first_name`, `First-Name` and `firstName` all match
+  `firstname`.
+- Most keys are recognised at the end of a longer name: `customerEmail`,
+  `billing_city`, `unitPrice`. `emailVerified` and `cityCount` are not an email
+  address and a city.
+- A `name` takes its meaning from what is around it: `company.name`,
+  `product.name`, a `name` next to an `email`. Otherwise it is made of neutral
+  words.
+- Items of an array, record, map or set use the name of the field that holds
+  them.
+
+Fields of the same object agree with each other: `fullName`, `email` and
+`username` are made from `firstName` and `lastName`, `slug` from `title`,
+`updatedAt` follows `createdAt`, `endDate` follows `startDate`, `maxPrice` is not
+below `minPrice`, and `total` is `quantity × unitPrice`. `fake()`, `resolve` and
+validations still win, field by field.
 
 ```ts
 import * as v from "valibot";
@@ -349,18 +370,24 @@ import {
 } from "@diister/valibot-mock";
 
 normalizeSemanticKey("First-Name"); // "firstname"
-Object.keys(DEFAULT_SEMANTICS);     // the built-in table
+Object.keys(DEFAULT_SEMANTICS);     // the built-in keys for strings
 
-// Extend or override it; pass `false` to switch the tier off entirely.
-createMockGenerator(v.object({ sku: v.string(), email: v.string() }), {
+const LineSchema = v.object({ sku: v.string(), price: v.number(), email: v.string() });
+
+// Extend or override it; pass `false` to switch all of this off.
+createMockGenerator(LineSchema, {
   semantics: {
     sku: (faker) => faker.string.alphanumeric(8).toUpperCase(),
+    price: (faker) => faker.number.int({ min: 1, max: 9 }) * 100,
     email: undefined // no longer recognised
   }
 });
 ```
 
-Items of an array, record, map or set use the name of the field that holds them.
+A generator of yours is used on fields of the type it returns: a string, a
+number, a bigint, a boolean or a `Date`. Given for a built-in key, it replaces it
+wherever that key is recognised, so `email` also serves `customerEmail`. Any
+other key matches whole names only: `badge` does not serve `customerBadge`.
 
 ### `fake(generatorFn)`
 
@@ -412,6 +439,8 @@ Any other locale can be imported from `@faker-js/faker`.
 
 - A given seed yields different values than before.
 - An absent optional field has no key, instead of a key set to `undefined`.
+- Far more field names are recognised, on numbers and dates too. A number whose
+  name says nothing has as few decimals as its range allows, two at least.
 - `fake()` and `resolve` return an **input** of the schema: return what comes
   before the transforms, not after.
 - A `fake()` that throws or is never valid, and an unsupported schema type, throw

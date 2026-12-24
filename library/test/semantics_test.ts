@@ -1,13 +1,20 @@
 /**
- * Semantic field-name tier — realistic values for plain strings whose ENTRY
- * KEY carries meaning, locale-aware and seed-deterministic. Precedence locks:
+ * Semantic field-name tier — realistic values for fields whose ENTRY KEY
+ * carries meaning, locale-aware and seed-deterministic. Precedence locks:
  * explicit fake() metadata and validator pipes always beat the key semantic.
  */
 import { test } from "node:test";
 import { assert, assertEquals, assertNotEquals } from "./+assert.ts";
 import * as v from "valibot";
-import { createMockGenerator, fake, locales } from "../mod.ts";
-import { createSemanticTable, normalizeSemanticKey } from "../src/semantics.ts";
+import {
+  createMockGenerator,
+  DEFAULT_SEMANTICS,
+  fake,
+  locales,
+  type MockGeneratorOptions,
+  type SemanticGenerator,
+} from "../mod.ts";
+import { normalizeSemanticKey } from "../src/semantics.ts";
 
 const personSchema = v.object({
   firstname: v.string(),
@@ -109,7 +116,7 @@ test("semantics — custom table extends/overrides defaults; false disables the 
   }).generate();
   assert(custom.displayName.length > 2);
   assert(
-    !createSemanticTable().has(normalizeSemanticKey("displayName")),
+    !(normalizeSemanticKey("displayName") in DEFAULT_SEMANTICS),
     "displayname must NOT be a default (ambiguous)",
   );
 
@@ -120,4 +127,323 @@ test("semantics — custom table extends/overrides defaults; false disables the 
     semantics: false,
   }).generate();
   assertEquals(typeof off.firstname, "string");
+});
+
+const NOW = Date.UTC(2025, 0, 1);
+const DAY = 86_400_000;
+
+/** Values of one field drawn alone, so that nothing else explains it. */
+function draw<T>(
+  key: string,
+  schema: v.GenericSchema<unknown, T>,
+  options: MockGeneratorOptions = {},
+): T[] {
+  return createMockGenerator(v.object({ [key]: schema }), {
+    faker: { seed: 11 },
+    ...options,
+  })
+    .generateMany(25)
+    .map((value) => value[key] as T);
+}
+
+/** What random text never looks like all of the time. */
+const LOOKS = {
+  email: /^\S+@\S+\.\w+$/,
+  url: /^https?:\/\//,
+  words: /^\p{Lu}[\p{L}'’-]*( [\p{L}'’-]+)+[.?]?/u,
+  person: /^[\p{L}'’.-]+( [\p{L}'’.-]+)+$/u,
+  day: /^\d{4}-\d\d-\d\d$/,
+  instant: /^\d{4}-\d\d-\d\dT[\d:.]+Z$/,
+};
+
+test("semantics — strings: exact keys, endings and French compounds", () => {
+  const cases: [keys: string, look: RegExp][] = [
+    ["courriel customerEmail contact_email emails adresseMail", LOOKS.email],
+    ["url callbackUrl homepage lien imageUrl avatar cover_image", LOOKS.url],
+    ["title bookTitle comment message notes", LOOKS.words],
+    ["customerName guest_name nomClient author", LOOKS.person],
+    ["timeZone", /^[A-Z]\w+(\/[\w+-]+)*$/],
+    ["currency devise", /^[A-Z]{3}$/],
+    ["iban", /^[A-Z]{2}\d{2}[A-Z\d]+$/],
+    ["ip lastLoginIp", /^\d+\.\d+\.\d+\.\d+$/],
+    ["slug", /^[a-z\d]+(-[a-z\d]+)*$/],
+    ["version appVersion", /^\d+\.\d+\.\d+$/],
+    ["id userId customer_ids villeId", /^[A-Za-z\d]{20}$/],
+    ["cardLast4", /^\d{4}$/],
+    ["createdAt creeLe créeLe shippedAt readAt", LOOKS.instant],
+    ["birthDate dateNaissance orderDate deadline", LOOKS.day],
+  ];
+  for (const [keys, look] of cases) {
+    for (const key of keys.split(" ")) {
+      for (const value of draw(key, v.string())) {
+        assert(look.test(value), `${key}: ${JSON.stringify(value)}`);
+      }
+    }
+  }
+});
+
+test("semantics — strings: names that only contain a known word stay random", () => {
+  const keys =
+    "emailVerified cityCount addressType walletAddress hasPhone sendMail " +
+    "emailTemplate imageAlt programmingLanguage dateFormat velocity airport " +
+    "lookAt format candidate telephoneVerifie";
+  for (const key of keys.split(" ")) {
+    for (const value of draw(key, v.string())) {
+      assert(/^[A-Za-z\d]{0,20}$/.test(value), `${key}: ${value}`);
+    }
+  }
+});
+
+test("semantics — numbers are of the order their name suggests", () => {
+  const cases: [keys: string, min: number, max: number, decimals: number][] = [
+    ["age", 18, 80, 0],
+    ["price unitPrice montantHT pricePerNight refundedAmount", 5, 500, 2],
+    ["quantity stock itemCount nombreEnfants totalUsers", 0, 500, 0],
+    ["percentage discountPercentage humidity", 0, 100, 0],
+    ["taxRate", 0, 1, 2],
+    ["rating averageRating", 1, 5, 1],
+    ["year graduationYear", 2015, 2025, 0],
+    ["month", 1, 12, 0],
+    ["latitude lat", -90, 90, 5],
+    ["port", 1024, 65535, 0],
+    ["id userId", 1, 1_000_000, 0],
+    ["createdAt timestamp", NOW - 366 * DAY, NOW, 0],
+  ];
+  for (const [keys, min, max, decimals] of cases) {
+    for (const key of keys.split(" ")) {
+      const values = draw(key, v.number());
+      for (const value of values) {
+        assert(value >= min && value <= max, `${key}: ${value}`);
+        assertEquals(value, Number(value.toFixed(decimals)), key);
+      }
+      assert(new Set(values).size > 3, `${key} lacks variety`);
+      const whole = draw(key, v.pipe(v.number(), v.integer()));
+      assert(whole.every(Number.isInteger), key);
+    }
+  }
+  assert(draw("quantity", v.bigint()).every((n) => n >= 1n && n <= 10n));
+});
+
+test("semantics — a number without a known name has few decimals", () => {
+  const free = draw("alpha", v.number());
+  for (const value of free) {
+    assert(Math.abs(value) <= 1000, `${value}`);
+    assertEquals(value, Number(value.toFixed(2)));
+  }
+  const share = draw("alpha", v.pipe(v.number(), v.gtValue(0), v.maxValue(1)));
+  for (const value of share) {
+    assert(value > 0 && value <= 1 && String(value).length <= 6, `${value}`);
+  }
+  assertEquals(new Set([...free, ...share]).size, 50);
+});
+
+test("semantics — dates are past or to come, whatever they are written as", () => {
+  const cases: [keys: string, from: number, to: number][] = [
+    ["createdAt orderDate datePublication", -366, 0],
+    ["birthDate dob dateNaissance", -80 * 366, -17 * 365],
+    ["lastLoginAt", -31, 0],
+    ["expiresAt dueDate dateEcheance scheduledAt", 0, 366],
+  ];
+  const kinds: v.GenericSchema<unknown, string | Date>[] = [
+    v.date(),
+    v.string(),
+    v.pipe(v.string(), v.isoDate()),
+    v.pipe(v.string(), v.isoTimestamp()),
+    v.pipe(
+      v.string(),
+      v.isoTimestamp(),
+      v.transform((text) => new Date(text)),
+    ),
+  ];
+  for (const [keys, from, to] of cases) {
+    for (const key of keys.split(" ")) {
+      for (const schema of kinds) {
+        for (const value of draw(key, schema)) {
+          const days = (new Date(value).getTime() - NOW) / DAY;
+          assert(days >= from && days <= to, `${key}: ${String(value)}`);
+        }
+      }
+    }
+  }
+});
+
+test("semantics — `name` depends on what bears it", () => {
+  const name = v.object({ name: v.string() });
+  const { company, products, author, plan, contact, item } =
+    createMockGenerator(
+      v.object({
+        company: name,
+        products: v.pipe(v.array(name), v.length(3)),
+        author: name,
+        plan: name,
+        contact: v.object({ name: v.string(), email: v.string() }),
+        item: v.object({ name: v.string(), sku: v.string() }),
+      }),
+      {
+        faker: { seed: 5 },
+        semantics: {
+          company: () => "a company",
+          productname: () => "a product",
+          fullname: () => "a person",
+        },
+      },
+    ).generate();
+  assertEquals(company.name, "a company");
+  assertEquals(
+    products.map((one) => one.name),
+    ["a product", "a product", "a product"],
+  );
+  assertEquals(author.name, "a person");
+  assertEquals(contact.name, "a person");
+  assertEquals(item.name, "a product");
+  assert(LOOKS.words.test(plan.name), plan.name);
+});
+
+test("semantics — a state is one in an address only", () => {
+  const states = createMockGenerator(
+    v.object({ city: v.string(), state: v.string() }),
+    { faker: { seed: 2 } },
+  ).generateMany(20);
+  const known = locales.en.location!.state as string[];
+  assert(states.every(({ state }) => known.includes(state)));
+  const other = draw("state", v.string());
+  assert(!other.some((state) => known.includes(state)));
+});
+
+test("semantics — the constraints win, checks included", () => {
+  const bounded = v.pipe(v.number(), v.minValue(2000), v.maxValue(3000));
+  assert(draw("age", bounded).every((age) => age >= 2000 && age <= 3000));
+  const steps = draw("price", v.pipe(v.number(), v.multipleOf(25)));
+  assert(steps.every((price) => price % 25 === 0));
+  // Never drawn from the name: it is given up rather than the value.
+  const old = draw(
+    "age",
+    v.pipe(
+      v.number(),
+      v.check((age) => age > 100),
+    ),
+  );
+  assert(old.every((age) => age > 100));
+  const olds = draw(
+    "ages",
+    v.pipe(
+      v.array(v.number()),
+      v.everyItem((age) => age > 100),
+    ),
+  );
+  assert(olds.flat().every((age) => age > 100));
+  // More of them than there are names for.
+  const [levels] = draw("levels", v.pipe(v.set(v.number()), v.minSize(40)));
+  assert(levels!.size >= 40);
+  assertEquals(draw("status", v.picklist(["a"]))[0], "a");
+});
+
+test("semantics — generators of the caller return the type of the field", () => {
+  const schema = v.object({
+    price: v.number(),
+    total: v.bigint(),
+    active: v.boolean(),
+    since: v.date(),
+    label: v.string(),
+    small: v.object({ price: v.pipe(v.number(), v.maxValue(3)) }),
+    written: v.object({ price: v.string() }),
+  });
+  const since = new Date(0);
+  const value = createMockGenerator(schema, {
+    faker: { seed: 1 },
+    semantics: {
+      price: () => 42,
+      total: () => 7n,
+      active: () => true,
+      since: () => since,
+      label: () => "text",
+    },
+  }).generate();
+  assertEquals(
+    [value.price, value.total, value.active, value.since, value.label],
+    [42, 7n, true, since, "text"],
+  );
+  assert(value.small.price <= 3);
+  // The caller's is for numbers: the built-in one still serves strings.
+  assert(/^\d+\.\d\d$/.test(value.written.price), value.written.price);
+});
+
+test("semantics — a table made for strings alone is still accepted", () => {
+  const table: Record<string, SemanticGenerator> = {
+    ...DEFAULT_SEMANTICS,
+    badge: () => "gold",
+  };
+  assertEquals(draw("badge", v.string(), { semantics: table })[0], "gold");
+  // The built-in table spread into another one changes nothing.
+  assertEquals(
+    draw("price", v.number(), { semantics: { ...DEFAULT_SEMANTICS } }),
+    draw("price", v.number()),
+  );
+});
+
+test("semantics — a built-in key given anew also serves longer names", () => {
+  const semantics = {
+    email: () => "me",
+    phone: undefined,
+    badge: () => "gold",
+    customerCity: () => "here",
+  };
+  const first = (key: string) => draw(key, v.string(), { semantics })[0]!;
+  assertEquals(first("customerEmail"), "me");
+  assertEquals(first("customer_city"), "here");
+  assert(first("city") !== "here");
+  assert(first("customerBadge") !== "gold");
+  assert(/^[A-Za-z\d]{0,20}$/.test(first("contactPhone")));
+});
+
+test("semantics — false leaves nothing to the names", () => {
+  const schema = v.object({
+    a: v.object({ price: v.number(), birthDate: v.date(), title: v.string() }),
+  });
+  const plain = v.object({
+    a: v.object({ x: v.number(), y: v.date(), z: v.string() }),
+  });
+  const options = { faker: { seed: 9 }, semantics: false } as const;
+  const values = (one: { a: object }) => Object.values(one.a);
+  assertEquals(
+    createMockGenerator(schema, options).generateMany(5).map(values),
+    createMockGenerator(plain, options).generateMany(5).map(values),
+  );
+});
+
+test("semantics — every built-in key works in every locale", () => {
+  const schema = v.object(
+    Object.fromEntries(
+      Object.keys(DEFAULT_SEMANTICS).map((key) => [
+        key,
+        v.object({ [key]: v.string() }),
+      ]),
+    ),
+  );
+  for (const locale of Object.values(locales)) {
+    const value = createMockGenerator(schema, {
+      faker: { locale, seed: 3 },
+    }).generate();
+    for (const [key, one] of Object.entries(value)) {
+      assert(one[key] !== "" && !one[key]!.includes("undefined"), key);
+    }
+  }
+});
+
+test("semantics — numbers and dates are the same in every runtime", () => {
+  const value = createMockGenerator(
+    v.object({
+      price: v.number(),
+      rating: v.number(),
+      createdAt: v.string(),
+      alpha: v.number(),
+    }),
+    { faker: { seed: 42 } },
+  ).generate();
+  assertEquals(value, {
+    price: 190.4,
+    rating: 4.8,
+    createdAt: "2024-09-25T04:16:00.949Z",
+    alpha: 197.32,
+  });
 });

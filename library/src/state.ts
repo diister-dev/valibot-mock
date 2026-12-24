@@ -3,6 +3,7 @@ import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import type { ResolvedOptions } from "./options.ts";
 import { randomOf } from "./random.ts";
+import type { Meaning } from "./semantics.ts";
 import type { Refusal } from "./validate.ts";
 
 /** An object entry left out, as opposed to one set to `undefined`. */
@@ -65,6 +66,10 @@ export interface State {
   failures: number;
   /** A hook supplied an object: it may hold what a parse strips. */
   foreign: boolean;
+  /** What the entry being drawn has to be given those next to it. */
+  link: { readonly key: string; readonly meaning: Meaning } | null;
+  /** Names are ignored: the values they suggest were refused so far. */
+  unnamed: boolean;
   /** The last value a node accepted by parsing it, and what came out. */
   parsedBy: object | null;
   parsedInput: unknown;
@@ -92,6 +97,8 @@ export function createState(
     refusals: 0,
     failures: 0,
     foreign: false,
+    link: null,
+    unnamed: false,
     parsedBy: null,
     parsedInput: undefined,
     parsedOutput: undefined,
@@ -156,6 +163,7 @@ export function recover(
   state.depth = depth;
   state.nesting = nesting;
   state.lastFailure = error;
+  state.link = null;
   const { failed } = state.memory;
   const count = (failed.get(branch)?.count ?? 0) + 1;
   const skips = PATIENCE * Math.max(0, count - MAX_FAILURES + 1);

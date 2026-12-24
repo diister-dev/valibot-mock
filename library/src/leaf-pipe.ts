@@ -3,8 +3,10 @@
  * values that meet it.
  */
 import type { Faker } from "@faker-js/faker";
+import type { Limits } from "./leaf-number.ts";
 import type { Random } from "./random.ts";
 import type { PipeItem } from "./schema.ts";
+import type { SemanticKind } from "./semantic-ranges.ts";
 
 /** A schema node, read for the fields its type defines. */
 export interface LeafSchema {
@@ -37,10 +39,13 @@ export interface Leaf<T = unknown> {
   /** Few of the values drawn while compiling met the constraints. */
   doubtful?: boolean;
   /**
-   * Whether a value found from the name of the field may replace a drawn one:
-   * set when nothing but lengths tells what the string should hold.
+   * What the name of the field may tell the value of, and whether the pipe
+   * takes that one. Not set when the schema lists its values.
    */
+  kind?: SemanticKind;
   accepts?: (value: unknown) => boolean;
+  /** Bounds of a number, for one to be drawn within them. */
+  limits?: Limits<number>;
 }
 
 /** A way to draw values, tried before the ones that follow it. */

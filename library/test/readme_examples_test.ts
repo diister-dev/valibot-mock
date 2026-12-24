@@ -29,7 +29,7 @@ const packageDir = path.resolve(
 const FRAGMENT_IMPORTS = [
   'import * as v from "valibot";',
   `import { ${Object.keys(library).join(", ")} } from "${PACKAGE}";`,
-  `import type { ResolveNode, SemanticGenerator } from "${PACKAGE}";`,
+  `import type { ResolveNode, SemanticGenerator, SemanticValue } from "${PACKAGE}";`,
   'import type { LocaleDefinition, Randomizer } from "@faker-js/faker";',
 ].join(" ");
 

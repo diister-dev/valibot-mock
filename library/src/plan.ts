@@ -37,8 +37,8 @@ import {
 } from "./validate.ts";
 
 /**
- * Draws an input of a node. `key` is the normalized name of the nearest
- * enclosing object entry, `mode` the bits of state.ts.
+ * Draws an input of a node. `key` is the name of the nearest enclosing object
+ * entry, as given by `keysOf`, and `mode` the bits of state.ts.
  */
 export type Draw = (state: State, key: string, mode: number) => unknown;
 
@@ -177,13 +177,17 @@ function drawChecked(
   mode: number,
 ): unknown {
   const { maxAttempts } = state.options;
+  const named = Math.ceil(maxAttempts / 2);
   if (state.nesting++ === 0) state.refusals = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt === MAX_TRUSTED && !isScalar(layoutOf(plan.schema).head)) {
       state.memory.distrust = true;
     }
     // What the draw throws is not retried: the node below did already.
-    const value = plan.draw(state, key, mode);
+    const value =
+      attempt < named
+        ? plan.draw(state, key, mode)
+        : ignoringNames(state, () => plan.draw(state, key, mode));
     // An entry left out is not parsed by its object either.
     if (value === ABSENT || isValid(plan, state, value)) {
       state.nesting--;
@@ -192,6 +196,20 @@ function drawChecked(
     if (++state.refusals > MAX_REFUSALS) break;
   }
   throw exhausted(plan, state);
+}
+
+/**
+ * Draws without what names suggest, which a check may refuse however often it
+ * is drawn: `pipe(number(), check((age) => age > 100))`.
+ */
+export function ignoringNames<T>(state: State, draw: () => T): T {
+  const { unnamed } = state;
+  state.unnamed = true;
+  try {
+    return draw();
+  } finally {
+    state.unnamed = unnamed;
+  }
 }
 
 export function exhausted(plan: Plan, state: State): MockGenerationError {

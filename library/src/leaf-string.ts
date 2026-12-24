@@ -13,6 +13,7 @@ import {
   type Pipe,
   planInput,
   readBounds,
+  roleOf,
   type Tier,
   typeOf,
   type Way,
@@ -37,6 +38,7 @@ import {
   type Random,
 } from "./random.ts";
 import type { PipeItem } from "./schema.ts";
+import type { SemanticKind } from "./semantic-ranges.ts";
 
 /** Compiles the schema a string is converted into, given what follows it. */
 export type CompileTarget = (
@@ -105,15 +107,39 @@ export function stringLeaf(
   const leaf = planInput(pipe, (items, certain) =>
     planText(items, certain, pipe, defaults, compileTarget),
   );
-  const named =
-    pipe.within(LENGTHS) &&
-    pipe.input.every(
-      ({ kind, requirement }) =>
-        kind !== "validation" || !(requirement instanceof RegExp),
-    ) &&
-    (pipe.change === undefined || !targetOf(pipe));
-  return named ? { ...leaf, accepts: pipe.accepts } : leaf;
+  return { ...leaf, kind: kindOf(pipe), accepts: pipe.accepts };
 }
+
+/** What a string has to be, for a value found from the name of the field. */
+function kindOf(pipe: Pipe): SemanticKind {
+  const formats = pipe.input.filter(
+    (item) =>
+      item.requirement instanceof RegExp ||
+      (item.kind === "validation" &&
+        roleOf(item) === "constraint" &&
+        !LENGTHS.has(item.type) &&
+        !ORDERS.has(item.type)),
+  );
+  if (formats.length === 1 && NAMED.has(formats[0]!.type)) {
+    return formats[0]!.type as SemanticKind;
+  }
+  const isFree =
+    formats.length === 0 &&
+    pipe.within(LENGTHS) &&
+    (pipe.change === undefined || !targetOf(pipe));
+  return isFree ? "string" : "constrained";
+}
+
+const ORDERS = new Set(["min_value", "max_value", "gt_value", "lt_value"]);
+
+/** Formats of which a name can tell more. */
+const NAMED = new Set<string>([
+  "url",
+  "iso_date",
+  "iso_date_time",
+  "iso_date_time_second",
+  "iso_timestamp",
+] satisfies SemanticKind[]);
 
 function readShape(items: readonly PipeItem[], soft: number): Shape | string {
   const { min, max, not } = readBounds(items, ["length"]);
