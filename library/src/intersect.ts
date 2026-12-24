@@ -85,7 +85,7 @@ interface Selection {
 function createDraw(options: readonly AnySchema[], compiler: Compiler) {
   const selectionOf = createStore();
   return (state: State, key: Key, required: boolean): unknown => {
-    const { path, depth, nesting } = state;
+    const { path, depth, nesting, effort } = state;
     const { maxAttempts } = state.options;
     let last: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -112,7 +112,7 @@ function createDraw(options: readonly AnySchema[], compiler: Compiler) {
         succeed(state, selection);
         return value;
       } catch (error) {
-        recover(error, state, blamed, { path, depth, nesting });
+        recover(error, state, blamed, { path, depth, nesting, effort });
         last = error;
         if (!another) break;
       }

@@ -188,7 +188,7 @@ function drawChecked(
   const again = unlinked(key);
   const patience = patienceOf(plan, state);
   const budget = createBudget();
-  const { trace } = state;
+  const { trace, effort } = state;
   if (state.nesting++ === 0) state.refusals = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt === MAX_TRUSTED && !isScalar(layoutOf(plan.schema).head)) {
@@ -197,6 +197,7 @@ function drawChecked(
     const isRepaired =
       attempt >= patience && budget.barren > 0 && budget.cost > 0;
     if (isRepaired) state.trace ??= createTrace();
+    state.effort = Math.max(effort, attempt);
     // What the draw throws is not retried: the node below did already.
     const under = attempt === 0 ? key : again;
     const value = plan.draw(
@@ -214,6 +215,7 @@ function drawChecked(
       isAccepted = isRepaired && repair(plan, state, value, patience, budget);
     }
     state.trace = trace;
+    state.effort = effort;
     if (isAccepted) {
       state.nesting--;
       return value;
@@ -323,13 +325,13 @@ export function attempt(
   key: Key,
   mode: number,
 ): unknown {
-  const { path, depth, nesting } = state;
+  const { path, depth, nesting, effort } = state;
   try {
     const value = run(plan, state, key, mode);
     succeed(state, plan);
     return value;
   } catch (error) {
-    recover(error, state, plan, { path, depth, nesting });
+    recover(error, state, plan, { path, depth, nesting, effort });
     return FAILED;
   }
 }

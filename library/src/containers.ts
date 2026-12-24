@@ -158,6 +158,12 @@ interface Bounds {
   max: number;
 }
 
+/**
+ * Refusals up to which the next draws hold something: a check on the items of
+ * a list would mostly be met by an empty one.
+ */
+const MAX_FILLED = 20;
+
 /** Draws a size, smaller and smaller within recursive schemas. */
 function compileSize(
   { min, max }: Bounds,
@@ -176,9 +182,12 @@ function compileSize(
           ? min
           : Math.max(min, Math.floor(max / 2 ** state.depth));
     }
-    return limit === min
-      ? min
-      : min + Math.floor(state.random() * (limit - min + 1));
+    const { effort, depth } = state;
+    const isFilled = effort > 0 && effort < MAX_FILLED && depth === 0;
+    const least = isFilled && limit > 0 ? Math.max(min, 1) : min;
+    return limit === least
+      ? limit
+      : least + Math.floor(state.random() * (limit - least + 1));
   };
 }
 
@@ -221,7 +230,7 @@ export const compileList: Compile = (head, items, compiler) => {
     proven: isProven(items, isArray) && bounds.min <= bounds.max,
     draw: (state, key) => {
       assertPossible(bounds, state, head.type);
-      const { path, depth, nesting } = state;
+      const { path, depth, nesting, effort } = state;
       const prefix = below(path);
       const under = unlinked(key);
       const result: unknown[] = [];
@@ -250,7 +259,7 @@ export const compileList: Compile = (head, items, compiler) => {
       } catch (error) {
         // The items drawn so far do when there are enough of them.
         if (result.length < min) throw error;
-        recover(error, state, like, { path, depth, nesting });
+        recover(error, state, like, { path, depth, nesting, effort });
       }
       if (result.length > own.length) succeed(state, like);
       state.path = path;
@@ -297,7 +306,7 @@ export const compileCollection: Compile = (head, items, compiler) => {
     let size = drawSize(state);
     if (size < smallest && !isTight(state)) size = smallest;
     if (size === 0) return;
-    const { path, depth, nesting, options } = state;
+    const { path, depth, nesting, effort, options } = state;
     const prefix = below(path);
     const under = unlinked(key);
     const members = (memberPlan ??= compiler.plan(member, state));
@@ -346,7 +355,7 @@ export const compileCollection: Compile = (head, items, compiler) => {
       }
     } catch (error) {
       if (drawn.size < bounds.min) throw error;
-      recover(error, state, current, { path, depth, nesting });
+      recover(error, state, current, { path, depth, nesting, effort });
     }
     if (drawn.size > 0) {
       succeed(state, members);

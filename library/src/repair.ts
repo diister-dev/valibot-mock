@@ -38,7 +38,10 @@ const MAX_PATIENT = 40;
 const MAX_EDITS = 50;
 /** Refused draws in a row, none of them helped by an edit, before the last. */
 const MAX_BARREN = 10;
-/** What all the edits may cost: each counts for the fields it depends on. */
+/**
+ * What edits may cost before the last draw to be edited: each counts for the
+ * fields it depends on.
+ */
 const MAX_COST = 100_000;
 
 /** What is left for the repairs of one node. */
@@ -121,7 +124,7 @@ function edit(
     const tools = createTools(state, changes);
     for (const _ of edits(links, tools, redraws)) {
       budget.cost -= links.fields.length;
-      if (--left < 0 || budget.cost < 0) return false;
+      if (--left < 0) return false;
       if (++state.refusals > MAX_REFUSALS) return false;
       if (isValid(plan, state, value)) {
         const from = changes.length;

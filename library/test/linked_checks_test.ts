@@ -469,6 +469,22 @@ test("a gap between two bounds varies", () => {
   assert(new Set(draw(slot, 40).map(hours)).size > 10);
 });
 
+test("a check on the items of a list is not met by empty ones", () => {
+  const line = v.object({ a: v.number(), b: v.number(), c: v.number() });
+  const schema = v.pipe(
+    v.object({ lines: v.array(line) }),
+    v.check(({ lines }) => lines.every(({ a, b, c }) => a * b === c)),
+  );
+  const empty = draw(schema, 200).filter(({ lines }) => lines.length === 0);
+  assert(empty.length > 0 && empty.length < 40, `${empty.length} empty`);
+  // Unless it asks for that.
+  const none = v.pipe(
+    v.object({ lines: v.array(line) }),
+    v.check(({ lines }) => lines.length === 0),
+  );
+  for (const { lines } of draw(none, 50)) assertEquals(lines, []);
+});
+
 test("the lines of a long list are repaired at once", () => {
   const line = v.object({ count: v.number(), price: v.number() });
   const schema = v.pipe(

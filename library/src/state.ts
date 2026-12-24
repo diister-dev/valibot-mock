@@ -62,6 +62,8 @@ export class State {
   expansions = 0;
   /** Nodes around this one whose draws are checked, and may be repeated. */
   nesting = 0;
+  /** How often what is being drawn was refused, or what holds it. */
+  effort = 0;
   /** Refused draws since the outermost checked node began. */
   refusals = 0;
   /** Branches given up since the start. */
@@ -127,6 +129,7 @@ export interface Place {
   path: string;
   depth: number;
   nesting: number;
+  effort: number;
 }
 
 /**
@@ -137,13 +140,14 @@ export function recover(
   error: unknown,
   state: State,
   branch: object,
-  { path, depth, nesting }: Place,
+  { path, depth, nesting, effort }: Place,
 ): void {
   if (!isRecoverable(error)) throw error;
   state.failures++;
   state.path = path;
   state.depth = depth;
   state.nesting = nesting;
+  state.effort = effort;
   state.lastFailure = error;
   const { failed } = state.memory;
   const count = (failed.get(branch)?.count ?? 0) + 1;
