@@ -427,6 +427,9 @@ test("constraints that need more room together than apart find it", () => {
 test("strings of any reasonable length are drawn, others refused", () => {
   const long = constraints(/^(?:abc|abcdefg)*$/, { minLength: 5000 });
   assert(draws(long, 2)[0]!.length >= 5000);
+  // However deep the calls of the runtime may go.
+  const ended = [/^[a-z ]+\.$/, /end\.$/, /^(?!.*zz)/];
+  draws(constraints(ended, { minLength: 60_000 }), 2);
   assertStringIncludes(
     infeasible(constraints(/^\w+$/, { minLength: 500_000 })),
     "not supported",

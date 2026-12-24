@@ -18,12 +18,21 @@ import {
 import { type Cell, isIdle, State } from "./pattern-state.ts";
 import { intBetween, pickOne, type Random } from "./random.ts";
 
-/** Steps a walk may take before it is given up. */
+/** Steps a walk may take, besides one a character, before it is given up. */
 const WORK = 20_000;
 /** Steps that running a regex on the text so far, which may backtrack, costs. */
 const LOOK_BEHIND = 100;
 /** States kept from one walk to the next. */
 const MAX_STATES = 5000;
+
+/** Where a walk stands after some characters of a SPAN. */
+interface Step {
+  readonly left: number;
+  readonly state: State;
+  readonly text: string;
+  readonly tried: Cell[];
+}
+
 /** Draws texts that lead from the start of a graph to its end. */
 export class Walker {
   /** Steps taken by all walks so far, for callers on a budget. */
@@ -49,11 +58,12 @@ export class Walker {
   draw(size: number, random: Random): string | null {
     if (this.free.known > MAX_STATES) this.free = new State();
     this.random = random;
-    this.work = WORK;
+    const work = WORK + size;
+    this.work = work;
     this.isThorough = true;
     this.dead.clear();
     const text = this.walk(this.start, size, this.free, "");
-    this.spent += WORK - this.work;
+    this.spent += work - this.work;
     if (this.work < 0) this.isThorough = false;
     return text;
   }
@@ -79,7 +89,7 @@ export class Walker {
           if (node.min !== node.max || !state.isFree) {
             const stop = this.stopOf(node, left);
             if (!isSure) {
-              return this.spell(node, 0, stop, left, state, text);
+              return this.spell(node, stop, left, state, text);
             }
             text += this.fill(node.chars, (left - stop) / node.chars.width);
             left = stop;
@@ -168,10 +178,68 @@ export class Walker {
   }
 
   /**
-   * Draws the characters of a SPAN after the first `count`, then the rest.
-   * Better `stop` with that many units left, but any other number may do.
+   * Draws the characters of a SPAN, then the rest. Better `stop` with that
+   * many units left, but any other number may do.
    */
   private spell(
+    node: PatternNode,
+    stop: number,
+    units: number,
+    given: State,
+    drawn: string,
+  ): string | null {
+    const { chars, next, min, max } = node;
+    // A list rather than calls: texts can be longer than calls nest.
+    const steps: Step[] = [
+      { left: units, state: given, text: drawn, tried: [] },
+    ];
+    while (steps.length > 0) {
+      const count = steps.length - 1;
+      const { left, state, text, tried } = steps[count]!;
+      const canStop = count >= min && next.can(left);
+      let whole: string | null = null;
+      if (tried.length === 0) {
+        if (--this.work < 0) return null;
+        if (this.isDead(node, count, left, state)) {
+          steps.pop();
+          continue;
+        }
+        if (state.isFree) {
+          whole = this.complete(node, count, stop, left, state, text);
+        } else if (canStop && left <= stop) {
+          whole = this.walk(next, left, state, text);
+        }
+        if (whole !== null) return whole;
+      }
+      const onward = left - chars.width;
+      const isOpen =
+        !state.isFree && count < max && node.can(onward, count + 1);
+      const cell = isOpen
+        ? this.pickCell(state.cellsOf(chars), onward, tried)
+        : null;
+      if (cell !== null) {
+        tried.push(cell);
+        const longer = text + pickOne(this.random, cell.chars);
+        steps.push({
+          left: onward,
+          state: cell.state,
+          text: longer,
+          tried: [],
+        });
+        continue;
+      }
+      if (!state.isFree && canStop && left > stop) {
+        whole = this.walk(next, left, state, text);
+        if (whole !== null) return whole;
+      }
+      this.dead.add(pointOf(node, count, left, state));
+      steps.pop();
+    }
+    return null;
+  }
+
+  /** The end of a SPAN and the rest, once any character of its class does. */
+  private complete(
     node: PatternNode,
     count: number,
     stop: number,
@@ -180,39 +248,15 @@ export class Walker {
     text: string,
   ): string | null {
     const { chars, next } = node;
-    if (--this.work < 0 || this.isDead(node, count, left, state)) return null;
-    let whole: string | null = null;
-    if (state.isFree) {
-      const go = (to: number) => {
-        const more = this.fill(chars, (left - to) / chars.width);
-        return this.walk(next, to, state, text + more);
-      };
-      // What was pending may have led past `stop`.
-      if (stop <= left) whole = go(stop);
-      for (const other of whole === null ? stopsOf(node, count, left) : []) {
-        whole ??= go(other);
-      }
-    } else {
-      const canStop = count >= node.min && next.can(left);
-      if (canStop && left <= stop) whole = this.walk(next, left, state, text);
-      const onward = left - chars.width;
-      if (whole === null && count < node.max && node.can(onward, count + 1)) {
-        const cells = state.cellsOf(chars);
-        const tried: Cell[] = [];
-        for (;;) {
-          const cell = this.pickCell(cells, onward, tried);
-          if (cell === null) break;
-          const longer = text + pickOne(this.random, cell.chars);
-          whole = this.spell(node, count + 1, stop, onward, cell.state, longer);
-          if (whole !== null) break;
-          tried.push(cell);
-        }
-      }
-      if (whole === null && canStop && left > stop) {
-        whole = this.walk(next, left, state, text);
-      }
+    const go = (to: number) => {
+      const more = this.fill(chars, (left - to) / chars.width);
+      return this.walk(next, to, state, text + more);
+    };
+    // What was pending may have led past `stop`.
+    let whole = stop <= left ? go(stop) : null;
+    for (const other of whole === null ? stopsOf(node, count, left) : []) {
+      whole ??= go(other);
     }
-    if (whole === null) this.dead.add(pointOf(node, count, left, state));
     return whole;
   }
 
