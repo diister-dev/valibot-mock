@@ -16,6 +16,7 @@ import {
   COLLECTIONS,
   domainOf,
   entryNames,
+  factsOf,
   isAltering,
   isOmittable,
   layoutOf,
@@ -84,8 +85,7 @@ interface Selection {
  * if a value is `required`, and returns {@link FAILED} otherwise.
  */
 function createDraw(options: readonly AnySchema[], compiler: Compiler) {
-  const excludes = remember(exclude);
-  const selectionOf = createStore(excludes);
+  const selectionOf = createStore();
   return (state: State, key: Key, required: boolean): unknown => {
     const { path, depth, nesting } = state;
     const { maxAttempts } = state.options;
@@ -94,7 +94,7 @@ function createDraw(options: readonly AnySchema[], compiler: Compiler) {
       let blamed: object = options;
       let another = true;
       try {
-        const selected = select(options, state, excludes);
+        const selected = select(options, state);
         const selection = selectionOf(selected.parts);
         blamed = selection;
         another = selected.chosen;
@@ -128,11 +128,7 @@ function createDraw(options: readonly AnySchema[], compiler: Compiler) {
 const MAX_STEPS = 200;
 
 /** Replaces choices, wrappers and nested intersections by what they hold. */
-function select(
-  options: readonly AnySchema[],
-  state: State,
-  excludes: typeof exclude,
-) {
+function select(options: readonly AnySchema[], state: State) {
   const parts = new Set<AnySchema>();
   const choices: AnySchema[] = [];
   const pending = [...options].reverse();
@@ -186,7 +182,17 @@ const UNINFORMATIVE = new Set(["any", "unknown", "custom"]);
  * Whether no value satisfies both schemas, as far as their types tell: a pipe
  * may still refuse what they have in common.
  */
-function exclude(one: AnySchema, other: AnySchema): boolean {
+function excludes(one: AnySchema, other: AnySchema): boolean {
+  const known = (factsOf(one).excludes ??= new WeakMap());
+  let answer = known.get(other);
+  if (answer === undefined) {
+    answer = compare(one, other);
+    known.set(other, answer);
+  }
+  return answer;
+}
+
+function compare(one: AnySchema, other: AnySchema): boolean {
   // A fallback accepts anything.
   if (one.fallback !== undefined || other.fallback !== undefined) return false;
   const { head } = layoutOf(one);
@@ -197,7 +203,7 @@ function exclude(one: AnySchema, other: AnySchema): boolean {
       if (!shared.has(name)) return false;
       const mine = head.entries[name];
       const its = against.entries[name];
-      return !isOmittable(mine) && !isOmittable(its) && exclude(mine, its);
+      return !isOmittable(mine) && !isOmittable(its) && excludes(mine, its);
     });
   }
   if (PLAIN.has(head.type)) {
@@ -210,7 +216,7 @@ function exclude(one: AnySchema, other: AnySchema): boolean {
         !entryNames(against).every((name) => isOmittable(against.entries[name]))
       );
     }
-  } else if (PLAIN.has(against.type)) return exclude(other, one);
+  } else if (PLAIN.has(against.type)) return excludes(other, one);
   return (
     refusesAll(head, domainOf(against)) || refusesAll(against, domainOf(head))
   );
@@ -231,31 +237,13 @@ function refusesAll(
   return tells && !values.some((value) => accepts(head, value));
 }
 
-/** {@link exclude}, once per pair. */
-function remember(ask: typeof exclude): typeof exclude {
-  const answers = new Map<AnySchema, Map<AnySchema, boolean>>();
-  return (one, other) => {
-    let known = answers.get(one);
-    if (known === undefined) {
-      known = new Map();
-      answers.set(one, known);
-    }
-    let answer = known.get(other);
-    if (answer === undefined) {
-      answer = ask(one, other);
-      known.set(other, answer);
-    }
-    return answer;
-  };
-}
-
 /** Selections of one intersection that are kept. */
 const MAX_KEPT = 64;
 
 type Store = (parts: readonly AnySchema[]) => Selection;
 
 /** One record per selection: the plan of a combined schema is costly. */
-function createStore(excludes: typeof exclude): Store {
+function createStore(): Store {
   const kept: Selection[] = [];
   return (parts) => {
     const known = kept.find(
@@ -264,7 +252,7 @@ function createStore(excludes: typeof exclude): Store {
         entry.parts.every((part, index) => part === parts[index]),
     );
     if (known !== undefined) return known;
-    const selection = { parts, combined: combine(parts, excludes) };
+    const selection = { parts, combined: combine(parts) };
     if (kept.length >= MAX_KEPT) kept.shift();
     kept.push(selection);
     return selection;
@@ -275,10 +263,7 @@ function createStore(excludes: typeof exclude): Store {
 const NOTHING = v.never();
 
 /** One schema that stands for all the parts, or null when none can. */
-function combine(
-  parts: readonly AnySchema[],
-  excludes: typeof exclude,
-): AnySchema | null {
+function combine(parts: readonly AnySchema[]): AnySchema | null {
   if (parts.length === 1) return parts[0];
   const heads = parts.map((part) => layoutOf(part).head);
   const [first] = heads;

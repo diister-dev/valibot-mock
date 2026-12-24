@@ -53,7 +53,7 @@ const FAILURES: Record<string, Failure> = {
     schema: v.union([v.never(), v.picklist([])]),
     message: "none of its 2 options",
     cause:
-      'Cannot generate a value at "a" (schema type "never"): never accepts no value',
+      'Cannot generate a value at "a" (schema type "picklist"): it has no option',
   },
   "refused empty value": {
     schema: v.nonNullable(v.null()),

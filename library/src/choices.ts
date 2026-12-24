@@ -86,16 +86,12 @@ function drawEmpty(
   values: readonly (null | undefined)[],
   omissible: () => boolean,
 ): unknown {
-  const allowed: unknown[] =
+  const allowed: readonly unknown[] =
     (mode & NO_EMPTY) === 0
-      ? (values as unknown[])
+      ? values
       : values.filter((value) => !refusedBy(mode, value));
-  const value =
-    allowed.length > 1
-      ? pickOne(state.random, allowed)
-      : allowed.length === 1
-        ? allowed[0]
-        : NONE;
+  let value = allowed.length === 0 ? NONE : allowed[0];
+  if (allowed.length > 1) value = pickOne(state.random, allowed);
   // An object entry is left out rather than set to `undefined`.
   return (mode & MAY_OMIT) !== 0 &&
     (value === undefined || value === NONE) &&
@@ -133,17 +129,6 @@ export const compileNarrowing: Compile = (head, items, compiler) => {
   };
 };
 
-/** Types that hold nothing but an empty value. */
-const EMPTY_TYPES: Record<string, null | undefined> = {
-  null: null,
-  undefined: undefined,
-  void: undefined,
-};
-
-function isRefused({ type }: AnySchema, mode: number): boolean {
-  return type in EMPTY_TYPES && refusedBy(mode, EMPTY_TYPES[type]);
-}
-
 /**
  * The options to draw from, without those that can only be empty where that is
  * refused and, within a deep recursion, those that do not end soonest.
@@ -153,16 +138,11 @@ export function eligibleOptions(
   state: State,
   mode: number,
 ): readonly AnySchema[] {
-  let eligible = options;
-  if ((mode & NO_EMPTY) !== 0) {
-    eligible = eligible.filter((option) => !isRefused(option, mode));
-  }
-  if (isTight(state)) {
-    const heights = eligible.map((option) => heightOf(option, mode));
-    const lowest = Math.min(...heights);
-    eligible = eligible.filter((_, index) => heights[index] === lowest);
-  }
-  return eligible;
+  const isEnding = isTight(state);
+  if (!isEnding && (mode & NO_EMPTY) === 0) return options;
+  const heights = options.map((option) => heightOf(option, mode));
+  const most = isEnding ? Math.min(...heights) : Number.MAX_VALUE;
+  return options.filter((_, index) => heights[index]! <= most);
 }
 
 export const compileChoice: Compile = (head, items, compiler) => {
@@ -181,19 +161,14 @@ export const compileChoice: Compile = (head, items, compiler) => {
       isUnchecked(items) && (head.type === "union" || isDiscriminated(head)),
     draw: (state, key, mode) => {
       const inner = mode & ~MAY_OMIT;
-      const usual =
-        inner === 0 && state.memory.failed.size === 0 && !isTight(state);
-      if (usual && options.length > 0) {
-        const plan = planOf(pickOne(state.random, options), state);
-        const value = attempt(plan, state, key, inner);
-        if (value !== FAILED) return value;
+      let left = eligibleOptions(options, state, inner);
+      if (state.memory.failed.size > 0) {
+        const promising = left.filter(
+          (option) => !isPassedOver(state, planOf(option, state)),
+        );
+        if (promising.length > 0) left = promising;
       }
       let cause: unknown;
-      let left = eligibleOptions(options, state, inner);
-      const promising = left.filter(
-        (option) => !isPassedOver(state, planOf(option, state)),
-      );
-      if (promising.length > 0) left = promising;
       while (left.length > 0) {
         const option = pickOne(state.random, left);
         const value = attempt(planOf(option, state), state, key, inner);

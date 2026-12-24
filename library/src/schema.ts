@@ -38,6 +38,8 @@ export interface Facts {
   shape?: Shape;
   /** Of a lazy schema: whether its values may hold others of its own. */
   recursive?: boolean;
+  /** Whether it has no value in common with others. */
+  excludes?: WeakMap<object, boolean>;
   /** The latest plans, one per compiler. */
   plans?: { compiler: Compiler; plan: Plan }[];
 }
