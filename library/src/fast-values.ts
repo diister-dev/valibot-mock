@@ -1,8 +1,8 @@
 /**
  * Faker's costliest methods, made cheap: the names, places and addresses of
- * any locale. Each function draws what the faker method of its name draws, in
- * as many draws, but reads the locale's data and patterns once per locale
- * instead of once per value.
+ * any locale. Each function returns what the faker method of its name would
+ * have drawn in its place, but reads the data and the patterns of the locale
+ * once instead of once per value.
  *
  * Everything is prepared on first use, and data of another shape than the
  * expected one, as a locale of the user's may have, is left to faker.
@@ -177,7 +177,9 @@ function fill(
     const character = format[i]!;
     const alphabet = marks[character];
     text +=
-      alphabet === undefined ? character : characters(random, 1, alphabet);
+      alphabet === undefined
+        ? character
+        : alphabet[Math.floor(random() * alphabet.length)]!;
   }
   return text;
 }
@@ -347,19 +349,20 @@ export const sentence = perLocale(
   },
 );
 
-/** Transliterates one character: with nothing left to chance, it goes first. */
-let first: Faker | undefined;
+/** Leaves nothing to chance: its user names all are `<first>.<last>0`. */
+let steady: Faker | undefined;
 /** By character: as many as Unicode has at most. */
 const latin = new Map<string, string>();
 
+/** Faker's transliteration of one character. */
 function toLatin(character: string): string {
   let text = latin.get(character);
   if (text === undefined) {
-    first ??= new Faker({
+    steady ??= new Faker({
       locale: {},
       randomizer: { next: () => 0, seed: () => {} },
     });
-    const username = first.internet.username({
+    const username = steady.internet.username({
       firstName: character,
       lastName: "x",
     });
@@ -430,6 +433,7 @@ export const domainName = perLocale(
     const noun = hostParts(word?.noun);
     const spare = hostParts(lorem?.word);
     const suffix = among(internet?.domain_suffix);
+    // As faker does for want of Latin words, though not from the same draws.
     const letters = (faker: Faker) => {
       const random = randomOf(faker);
       return characters(random, intBetween(random, 4, 8), LOWERCASE);
@@ -446,6 +450,6 @@ export const url: Draw = (faker) => {
   return `https://${domainName(faker)}${end}`;
 };
 
-/** `faker.color.rgb()`, which favours the letters: it draws both cases. */
+/** Not faker's draws: it favours the letters, by drawing them in both cases. */
 export const rgb: Draw = (faker) =>
-  `#${characters(randomOf(faker), 6, "0123456789abcdefabcdef")}`;
+  `#${characters(randomOf(faker), 6, "0123456789abcdef")}`;
