@@ -325,6 +325,26 @@ test("a strict side of an intersection drops what the others can omit", () => {
   assert(draw(schema).every((value) => !("b" in value)));
 });
 
+test("an intersection with a record has entries that no side declares", () => {
+  const total = v.object({ total: v.number() });
+  const sizes = (key: v.GenericSchema<string>, min: number, max: number) => {
+    const record = v.record(key, v.number());
+    const schema = v.intersect([
+      v.pipe(record, v.minEntries(min), v.maxEntries(max)),
+      total,
+    ]);
+    const generator = createMockGenerator(schema, { faker: { seed: 1 } });
+    const values = generator.generateMany(100);
+    for (const value of values) v.parse(schema, value);
+    return new Set(values.map((value) => Object.keys(value).length));
+  };
+  assertEquals([...sizes(v.string(), 0, 9)].sort(), [1, 2, 3, 4]);
+  assertEquals([...sizes(v.string(), 6, 9)], [6]);
+  assertEquals([...sizes(v.string(), 0, 1)], [1]);
+  assertEquals([...sizes(v.picklist(["total", "a", "b"]), 3, 3)], [3]);
+  assertEquals([...sizes(v.pipe(v.string(), v.startsWith("t")), 0, 9)], [1]);
+});
+
 test("an entry is not left out for a default that its pipe refuses", () => {
   const name = v.pipe(v.optional(v.string(), ""), v.nonEmpty());
   const entries = Object.fromEntries([..."abcdefgh"].map((key) => [key, name]));

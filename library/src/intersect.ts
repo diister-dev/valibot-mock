@@ -14,6 +14,7 @@ import { heightOf, isRecursive } from "./recursion.ts";
 import {
   type AnySchema,
   CHOICES,
+  domainOf,
   entryNames,
   isAltering,
   isOmittable,
@@ -207,12 +208,15 @@ function combine(parts: readonly AnySchema[], state: State): AnySchema | null {
     }
   }
   const heads = parts.map((part) => layoutOf(part).head);
+  const items = parts.map((part) => layoutOf(part).items);
   const [first] = heads;
   if (parts.some((part) => getFakeGenerator(part) !== null)) return null;
   if (heads.every(({ type }) => OBJECTS.has(type) || type === "record")) {
-    return combineObjects(heads);
+    const object = combineObjects(heads);
+    // The number of entries is drawn; the parse of the parts tells the rest.
+    const sizes = items.flat().filter(({ type }) => /_entries$/.test(type));
+    return object && sizes.length > 0 ? piped(object, sizes) : object;
   }
-  const items = parts.map((part) => layoutOf(part).items);
   // What a part transforms is not what the next one receives.
   if (items.some((pipe) => pipe.some(isAltering))) return null;
   if (heads.some(({ type }) => type !== first.type)) return null;
@@ -251,7 +255,7 @@ function combineObjects(heads: readonly AnySchema[]): AnySchema | null {
     const declared = declaring.map((object) => object.entries[name]);
     // Only those that declare it can miss it.
     const omittable = declared.every(isOmittable);
-    if (others.some(({ type }) => type === "strict_object")) {
+    if (others.some(isStrict)) {
       if (omittable) continue;
       return null;
     }
@@ -262,8 +266,27 @@ function combineObjects(heads: readonly AnySchema[]): AnySchema | null {
     ]);
     entries[name] = omittable && !isOmittable(met) ? v.exactOptional(met) : met;
   }
-  return v.object(entries);
+  const free = [
+    ...records.map(({ value }) => value),
+    ...objects.flatMap(({ rest }) => rest ?? []),
+  ];
+  if (free.length === 0 || objects.some(isStrict)) return v.object(entries);
+  const keys = records.map(({ key }) => key);
+  const takes = (name: unknown) => keys.every((key) => accepts(key, name));
+  const listed = keys.map(domainOf).find((names) => names !== null);
+  for (const name of listed?.filter(takes) ?? []) {
+    entries[String(name)] ??= v.exactOptional(meet(free));
+  }
+  // The others are named with words.
+  return listed === undefined && WORDS.every(takes)
+    ? v.objectWithRest(entries, meet(free))
+    : v.object(entries);
 }
+
+/** A short word and a long one: keys that suit neither are not free. */
+const WORDS = ["ad", "reprehenderit"];
+
+const isStrict = ({ type }: AnySchema) => type === "strict_object";
 
 function drawParts(
   { parts, combined }: Selection,

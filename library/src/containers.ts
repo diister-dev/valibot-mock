@@ -90,7 +90,9 @@ export const compileObject: Compile = (head, items, compiler) => {
   const blank: Record<string, unknown> = {};
   for (const name of names) assign(blank, name, undefined);
   const drawRest =
-    head.type === "object_with_rest" ? compileRest(head, compiler) : null;
+    head.type === "object_with_rest"
+      ? compileRest(head, items, compiler)
+      : null;
   return {
     proven: isProven(items, false),
     draw: (state, key) => {
@@ -121,7 +123,12 @@ export const compileObject: Compile = (head, items, compiler) => {
   };
 };
 
-function compileRest(head: AnySchema, compiler: Compiler) {
+function compileRest(
+  head: AnySchema,
+  items: readonly PipeItem[],
+  compiler: Compiler,
+) {
+  const bounds = collectionBounds(items, Number.POSITIVE_INFINITY);
   const max = Math.min(FREE_REST, compiler.defaults.defaultArrayMaxLength);
   const size = compileSize({ min: 0, max }, [head.rest]);
   let rest: Plan | undefined;
@@ -131,7 +138,9 @@ function compileRest(head: AnySchema, compiler: Compiler) {
     key: Key,
     prefix: string,
   ) => {
-    for (let count = size(state); count > 0; count--) {
+    const { length } = Object.keys(result);
+    const most = Math.min(size(state), bounds.max - length);
+    for (let i = Math.max(most, bounds.min - length); i > 0; i--) {
       const name = state.faker.lorem.word();
       if (name in head.entries || name in result || isDropped(name)) continue;
       state.path = prefix + name;
