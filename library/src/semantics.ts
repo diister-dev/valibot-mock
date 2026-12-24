@@ -1,20 +1,37 @@
+/**
+ * What the name of a field says of its value. A plain `v.string()` tells
+ * nothing, but its key often does: `firstname`, `email`, `createdAt`, `price`.
+ *
+ * This is the weakest hint there is: `resolve`, `fake()` and the validations
+ * of the schema all win, and a value they refuse is not used. Everything goes
+ * through the faker instance of the generator: the locale and the seed apply.
+ */
 import type { Faker } from "@faker-js/faker";
 import * as fast from "./fast-values.ts";
+import type { Limits } from "./leaf-number.ts";
+import { isFlag, keyOf, readKey, wordsOf } from "./semantic-names.ts";
+import {
+  drawNumber,
+  drawTime,
+  NUMBERS,
+  type NumberSense,
+  type SemanticKind,
+  TIMES,
+  type TimeSense,
+  toKind,
+} from "./semantic-ranges.ts";
+import { characters, intBetween, pickOne, randomOf, uuid } from "./random.ts";
+
+/** What a semantic generator may return. */
+export type SemanticValue = string | number | bigint | boolean | Date;
 
 /**
- * Semantic field-name generation — the "zero-declaration realistic tier".
- *
- * A plain `v.string()` carries no hint about WHAT it holds, so the generator
- * falls back to random alphanumerics. But the field's KEY very often does:
- * `firstname`, `email`, `city`… This module maps normalized entry keys to
- * realistic faker generators, applied only when no stronger signal exists
- * (explicit `fake()` metadata and validator pipes like `v.email()` always win).
- *
- * Locale-aware by construction: generators go through the SAME faker instance
- * as everything else, so `{ faker: { locale: [locales.fr], seed } }` yields
- * French names, deterministically.
+ * Draws a realistic value for a field, from its name. The value is used where
+ * its type is the one the schema takes.
  */
-export type SemanticGenerator = (faker: Faker) => string;
+export type SemanticGenerator<T extends SemanticValue = string> = (
+  faker: Faker,
+) => T;
 
 /** Lowercase + strip every non-letter: `first_name`, `First-Name`, `firstName`
  *  all normalize to `firstname`. */
@@ -22,85 +39,376 @@ export function normalizeSemanticKey(key: string): string {
   return key.toLowerCase().replace(/[^a-z]/g, "");
 }
 
+/** One generator under several keys, separated by spaces. */
+type Row = [keys: string, generator: SemanticGenerator];
+
+const LETTERS_AND_DIGITS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const code =
+  (length: number): SemanticGenerator =>
+  (f) =>
+    characters(randomOf(f), length, LETTERS_AND_DIGITS);
+const digits =
+  (length: number): SemanticGenerator =>
+  (f) =>
+    characters(randomOf(f), length, "0123456789");
+const noise =
+  (length: number): SemanticGenerator =>
+  (f) =>
+    characters(randomOf(f), length);
+const oneOf =
+  (values: string): SemanticGenerator =>
+  (f) =>
+    pickOne(randomOf(f), values.split(" "));
+
+/** Words of the locale. Faker's own `lorem` methods take ten times longer. */
+function words(f: Faker, min: number, max: number): string {
+  const { word } = f.definitions.lorem;
+  const random = randomOf(f);
+  let text = pickOne(random, word);
+  for (let i = intBetween(random, min, max); i > 1; i--) {
+    text += ` ${pickOne(random, word)}`;
+  }
+  return text;
+}
+
+/** Text that names something without pretending to know what. */
+const phrase =
+  (min: number, max: number): SemanticGenerator =>
+  (f) => {
+    const text = words(f, min, max);
+    return text[0]!.toUpperCase() + text.slice(1);
+  };
+const label = phrase(2, 2);
+const title = phrase(2, 5);
+const sentence: SemanticGenerator = (f) => `${phrase(4, 9)(f)}.`;
+
+/** Lowercase words joined by dashes; `undefined` without any Latin letter. */
+export function slugOf(text: string): string | undefined {
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .match(/[a-z\d]+/g)
+    ?.join("-");
+}
+
+const image: SemanticGenerator = (f) => f.image.url();
+const avatar: SemanticGenerator = (f) => f.image.avatar();
+
+const TEXTS: readonly Row[] = [
+  // People
+  ["firstname givenname prenom", (f) => fast.firstName(f)],
+  ["middlename", (f) => f.person.middleName()],
+  ["lastname surname familyname nomdefamille", (f) => fast.lastName(f)],
+  [
+    "fullname nomcomplet author auteur cardholder accountholder titulaire",
+    (f) => fast.fullName(f),
+  ],
+  ["username pseudo login", (f) => fast.username(f)],
+  [
+    "email mail emailaddress courriel adresseemail adressemail adressecourriel",
+    (f) => fast.email(f),
+  ],
+  [
+    "phone telephone mobile phonenumber mobilenumber mobilephone tel fax " +
+      "portable numerotelephone numerodetelephone",
+    (f) => fast.phoneNumber(f),
+  ],
+  ["jobtitle position poste", (f) => fast.jobTitle(f)],
+  // Places
+  ["city ville location lieu birthplace lieunaissance", (f) => fast.city(f)],
+  ["country pays", (f) => f.location.country()],
+  ["countrycode codepays", (f) => f.location.countryCode()],
+  [
+    "address adresse street rue streetaddress addressline homeaddress " +
+      "workaddress billingaddress shippingaddress deliveryaddress " +
+      "mailingaddress postaladdress",
+    (f) => fast.streetAddress(f),
+  ],
+  ["zipcode postalcode codepostal zip postcode", (f) => fast.zipCode(f)],
+  ["timezone fuseauhoraire", (f) => f.location.timeZone()],
+  // Companies and products
+  [
+    "company entreprise organization organisation societe employer employeur " +
+      "raisonsociale",
+    (f) => fast.companyName(f),
+  ],
+  ["productname nomproduit", (f) => f.commerce.productName()],
+  ["category categorie", (f) => f.commerce.department()],
+  ["price amount prix montant", (f) => f.commerce.price()],
+  ["sku", (f) => `${code(3)(f)}-${digits(5)(f)}`],
+  ["barcode ean gtin codebarres", digits(13)],
+  ["isbn", (f) => f.commerce.isbn()],
+  // Prose
+  [
+    "description summary bio excerpt extrait message comment commentaire note " +
+      "remark remarque feedback reason motif raison instructions",
+    sentence,
+  ],
+  ["title titre headline subtitle soustitre subject objet caption", title],
+  [
+    "content contenu body",
+    (f) => `${sentence(f)} ${sentence(f)} ${sentence(f)}`,
+  ],
+  ["question", (f) => `${title(f)}?`],
+  ["tag keyword motcle", (f) => words(f, 1, 1)],
+  [
+    "slug",
+    (f) =>
+      slugOf(words(f, 3, 3)) ??
+      characters(randomOf(f), 12, "abcdefghijklmnopqrstuvwxyz"),
+  ],
+  // The web
+  ["website siteweb homepage url link href uri lien", (f) => fast.url(f)],
+  [
+    "image photo picture thumbnail logo banner coverimage imageurl imgurl " +
+      "photourl pictureurl thumbnailurl logourl bannerurl coverurl",
+    image,
+  ],
+  ["avatar avatarurl profilepicture photoprofil", avatar],
+  ["ip ipaddress adresseip", (f) => f.internet.ipv4()],
+  ["macaddress adressemac", (f) => f.internet.mac()],
+  ["hostname domainname nomdedomaine", (f) => fast.domainName(f)],
+  ["useragent", (f) => f.internet.userAgent()],
+  ["password motdepasse", (f) => f.internet.password()],
+  ["token apikey secret", noise(40)],
+  [
+    "hash passwordhash checksum",
+    (f) => characters(randomOf(f), 64, "0123456789abcdef"),
+  ],
+  ["version", (f) => f.system.semver()],
+  ["filename nomfichier", (f) => f.system.commonFileName()],
+  ["mimetype", (f) => f.system.mimeType()],
+  ["locale", oneOf("en-US en-GB fr-FR de-DE es-ES it-IT pt-BR nl-NL ja-JP")],
+  [
+    "language langue lang languagecode langcode codelangue",
+    oneOf("en fr de es it pt nl ja"),
+  ],
+  ["color couleur", (f) => fast.rgb(f)],
+  // Money
+  ["currency devise currencycode", (f) => f.finance.currencyCode()],
+  ["siret", (f) => f.helpers.replaceCreditCardSymbols("#############L")],
+  ["siren", (f) => f.helpers.replaceCreditCardSymbols("########L")],
+  ["iban", (f) => f.finance.iban()],
+  ["bic swift", (f) => f.finance.bic()],
+  ["accountnumber", (f) => f.finance.accountNumber()],
+  ["cardnumber creditcardnumber", (f) => f.finance.creditCardNumber()],
+  // Identifiers: of no known format, but neither empty nor of three letters
+  ["id identifiant", noise(20)],
+  ["uuid guid", (f) => uuid(randomOf(f))],
+  [
+    "reference ref code numero ordernumber invoicenumber trackingnumber " +
+      "bookingnumber ticketnumber customernumber serialnumber",
+    code(8),
+  ],
+];
+
+function readRows(rows: readonly Row[]): Record<string, SemanticGenerator> {
+  return Object.fromEntries(
+    rows.flatMap(([keys, generator]) =>
+      keys.split(" ").map((key) => [key, generator]),
+    ),
+  );
+}
+
 /**
- * Built-in table (normalized key → generator). Deliberately conservative:
- * only keys whose meaning is unambiguous across domains. Ambiguous ones
- * (`name`, `displayName` — person or company?) are left to the consumer via
- * the `semantics` option.
+ * Built-in table for strings (normalized key → generator). Deliberately
+ * conservative: only keys whose meaning is unambiguous across domains. Those
+ * that depend on what holds them (`name`, `state`) are not in it: see
+ * semantic-names.ts. Numbers and dates have tables of their own.
  */
-export const DEFAULT_SEMANTICS: Readonly<Record<string, SemanticGenerator>> = {
-  firstname: (f) => fast.firstName(f),
-  prenom: (f) => fast.firstName(f),
-  lastname: (f) => fast.lastName(f),
-  surname: (f) => fast.lastName(f),
-  fullname: (f) => fast.fullName(f),
-  username: (f) => fast.username(f),
-  email: (f) => fast.email(f),
-  mail: (f) => fast.email(f),
-  phone: (f) => fast.phoneNumber(f),
-  telephone: (f) => fast.phoneNumber(f),
-  mobile: (f) => fast.phoneNumber(f),
-  city: (f) => fast.city(f),
-  ville: (f) => fast.city(f),
-  country: (f) => f.location.country(),
-  pays: (f) => f.location.country(),
-  address: (f) => fast.streetAddress(f),
-  adresse: (f) => fast.streetAddress(f),
-  street: (f) => fast.streetAddress(f),
-  zipcode: (f) => fast.zipCode(f),
-  postalcode: (f) => fast.zipCode(f),
-  codepostal: (f) => fast.zipCode(f),
-  company: (f) => fast.companyName(f),
-  entreprise: (f) => fast.companyName(f),
-  organization: (f) => fast.companyName(f),
-  organisation: (f) => fast.companyName(f),
-  jobtitle: (f) => fast.jobTitle(f),
-  position: (f) => fast.jobTitle(f),
-  poste: (f) => fast.jobTitle(f),
-  description: (f) => fast.sentence(f),
-  summary: (f) => fast.sentence(f),
-  bio: (f) => fast.sentence(f),
-  website: (f) => fast.url(f),
-  color: (f) => fast.rgb(f),
-  couleur: (f) => fast.rgb(f),
-};
+export const DEFAULT_SEMANTICS: Readonly<Record<string, SemanticGenerator>> =
+  readRows(TEXTS);
 
-/** Generators by normalized key. A map: a key may be named `constructor`. */
-export type SemanticTable = ReadonlyMap<string, SemanticGenerator>;
+/** Senses {@link nameKey} gives to a name, which no key has by itself. */
+const INTERNAL: readonly Row[] = [
+  ["@name", label],
+  ["@state", (f) => f.location.state()],
+  ["@unit", (f) => f.location.secondaryAddress()],
+  ["@team", (f) => f.person.jobArea()],
+  ["@digits", digits(4)],
+];
 
-const defaults: SemanticTable = new Map(Object.entries(DEFAULT_SEMANTICS));
+/** What a key means, by the type of the value. */
+interface Sense {
+  text?: SemanticGenerator;
+  number?: NumberSense;
+  time?: TimeSense;
+}
+
+/** Made on first use: a generator without semantics does without it. */
+let vocabulary: Map<string, Sense> | undefined;
+
+function readVocabulary(): Map<string, Sense> {
+  const senses = new Map<string, Sense>();
+  const add = (key: string, sense: Sense) =>
+    senses.set(key, { ...senses.get(key), ...sense });
+  for (const [key, text] of [
+    ...Object.entries(DEFAULT_SEMANTICS),
+    ...Object.entries(readRows(INTERNAL)),
+  ]) {
+    add(key, { text });
+  }
+  for (const [keys, number] of NUMBERS) {
+    for (const key of keys.split(" ")) add(key, { number });
+  }
+  for (const [keys, time] of TIMES) {
+    for (const key of keys.split(" ")) add(key, { time });
+  }
+  return senses;
+}
+
+/**
+ * Draws a value of a kind; `undefined` when the name says nothing of values of
+ * that kind, or of those within the limits.
+ */
+export type Meaning = (
+  faker: Faker,
+  kind: SemanticKind,
+  limits?: Limits<number>,
+) => unknown;
+
+function express(
+  { text, number, time }: Sense,
+  words: readonly string[],
+): Meaning {
+  const isImage = text === image || text === avatar;
+  const isText = text !== undefined && !isFlag(words);
+  return (faker, kind, limits) => {
+    if (isText && (kind === "string" || (isImage && kind === "url"))) {
+      try {
+        return text(faker);
+      } catch {
+        // Some locales have no states, or no postal codes.
+        return undefined;
+      }
+    }
+    if (number !== undefined && (kind === "number" || kind === "bigint")) {
+      const value = drawNumber(number, faker, limits);
+      return value === undefined ? undefined : toKind(value, kind, words);
+    }
+    return time && toKind(new Date(drawTime(time, faker)), kind, words);
+  };
+}
+
+export interface SemanticTable {
+  /** What an entry means, by its key: see `keysOf`. */
+  get(key: string): Meaning | null;
+  /** Whether that is what the caller decided. */
+  isCustom(key: string): boolean;
+}
+
+type Custom = ReadonlyMap<string, SemanticGenerator<SemanticValue> | undefined>;
+
+const NOTHING: Custom = new Map();
+const defaults = createTable(NOTHING);
 
 /**
  * The built-in table with the caller's on top, whose keys are normalized as
  * the entry keys are. A key set to `undefined` is taken out of the table.
  */
 export function createSemanticTable(
-  custom: Readonly<Record<string, SemanticGenerator | undefined>> = {},
+  custom: Readonly<
+    Record<string, SemanticGenerator<SemanticValue> | undefined>
+  > = {},
 ): SemanticTable {
-  const keys = Object.keys(custom);
-  if (keys.length === 0) return defaults;
-  const table = new Map(defaults);
-  for (const key of keys) {
-    const generator = custom[key];
+  const own = new Map<string, SemanticGenerator<SemanticValue> | undefined>();
+  for (const [key, generator] of Object.entries(custom)) {
     const normalized = normalizeSemanticKey(key);
-    // No entry is looked up by a key without a letter from a to z.
-    if (normalized === "") continue;
-    if (generator === undefined) table.delete(normalized);
-    else table.set(normalized, textOnly(key, generator));
+    // No entry is looked up by a key without a letter from a to z. The
+    // built-in table spread into the caller's changes nothing.
+    if (
+      normalized !== "" &&
+      (generator === undefined || generator !== DEFAULT_SEMANTICS[key])
+    ) {
+      own.set(normalized, generator && checked(key, generator));
+    }
   }
-  return table;
+  return own.size === 0 ? defaults : createTable(own);
 }
 
+/** Meanings kept by a table: schemas may be made without end. */
+const MAX_KEPT = 4096;
+
+interface Finding {
+  meaning: Meaning | null;
+  isCustom: boolean;
+}
+
+function createTable(custom: Custom): SemanticTable {
+  const known = new Map<string, Finding>();
+  const find = (key: string) => {
+    let finding = known.get(key);
+    if (finding === undefined) {
+      finding = findMeaning(key, custom);
+      if (known.size >= MAX_KEPT) known.clear();
+      known.set(key, finding);
+    }
+    return finding;
+  };
+  return {
+    get: (key) => find(key).meaning,
+    isCustom: (key) => find(key).isCustom,
+  };
+}
+
+/**
+ * The caller's generator for this very name, or else for the built-in key the
+ * name comes down to: one given for `email` serves `customerEmail` too.
+ */
+function findMeaning(key: string, custom: Custom): Finding {
+  const senses = (vocabulary ??= readVocabulary());
+  const [name, given] = readKey(key);
+  const words = wordsOf(name);
+  const found = given ?? keyOf(words, (one) => senses.has(one)) ?? "";
+  const sense = senses.get(found);
+  const builtIn = sense === undefined ? null : express(sense, words);
+  const own = [normalizeSemanticKey(name), found].find((one) =>
+    custom.has(one),
+  );
+  if (own === undefined) return { meaning: builtIn, isCustom: false };
+  const generator = custom.get(own);
+  return {
+    meaning: generator === undefined ? null : preferring(generator, builtIn),
+    isCustom: true,
+  };
+}
+
+/** Formats are the schema's to tell: the caller's table is for plain types. */
+function preferring(
+  generator: SemanticGenerator<SemanticValue>,
+  builtIn: Meaning | null,
+): Meaning {
+  return (faker, kind, limits) => {
+    if (PLAIN_KINDS.has(kind)) {
+      const value = generator(faker);
+      const type = value instanceof Date ? "date" : typeof value;
+      if (type === kind) return value;
+    }
+    // Made for a field of the same name and of another type.
+    return builtIn === null ? undefined : builtIn(faker, kind, limits);
+  };
+}
+
+const PLAIN_KINDS = new Set(["string", "number", "bigint", "boolean", "date"]);
+
 /** Refuses what a generator without types may return. */
-function textOnly(
+function checked(
   key: string,
-  generator: SemanticGenerator,
-): SemanticGenerator {
+  generator: SemanticGenerator<SemanticValue>,
+): SemanticGenerator<SemanticValue> {
   return (faker) => {
     const value: unknown = generator(faker);
-    if (typeof value === "string") return value;
+    const isUsable =
+      typeof value === "number" || value instanceof Date
+        ? !Number.isNaN(Number(value))
+        : PLAIN_KINDS.has(typeof value);
+    if (isUsable) return value as SemanticValue;
+    const type = value === null ? "null" : typeof value;
     throw new TypeError(
-      `the semantic generator "${key}" returned ${value === null ? "null" : typeof value} instead of a string`,
+      `the semantic generator "${key}" returned ${
+        type === "object" || type === "number" ? String(value) : type
+      } instead of a string, a number, a bigint, a boolean or a valid date`,
     );
   };
 }

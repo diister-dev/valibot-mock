@@ -32,5 +32,5 @@ export type {
 export { fake } from "./src/fake.ts";
 export { MockGenerationError } from "./src/errors.ts";
 export type { MockGenerationErrorDetails } from "./src/errors.ts";
-export type { SemanticGenerator } from "./src/semantics.ts";
+export type { SemanticGenerator, SemanticValue } from "./src/semantics.ts";
 export { DEFAULT_SEMANTICS, normalizeSemanticKey } from "./src/semantics.ts";

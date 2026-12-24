@@ -38,7 +38,7 @@ const LIMITS = new Set(
 const BIGINT_LIMITS = new Set([...LIMITS, "multiple_of"]);
 
 /** Inclusive limits; `undefined`: none on that side. */
-interface Limits<T> {
+export interface Limits<T> {
   min: T | undefined;
   max: T | undefined;
 }
@@ -71,6 +71,21 @@ function readLimits<T extends number | bigint>(
     }
   }
   return { min, max };
+}
+
+/** The limits of a pipe on its input, and whether it accepts a number. */
+export function readNumber(pipe: Pipe) {
+  const { input } = pipe;
+  const limits = readLimits(input, numberBound);
+  // Judging the usual pipes without running them is several times faster.
+  if (!pipe.within(LIMITS)) return { limits, accepts: pipe.accepts };
+  const { min = -Infinity, max = Infinity } = limits;
+  const isWhole = input.some(({ type }) => /integer$/.test(type));
+  const accepts = (value: unknown) =>
+    (isWhole ? Number.isSafeInteger(value) : Number.isFinite(value)) &&
+    (value as number) >= min &&
+    (value as number) <= max;
+  return { limits, accepts };
 }
 
 function conflict({ min, max }: Limits<unknown>): string | undefined {
@@ -112,6 +127,28 @@ function floatBetween(random: Random, min: number, max: number): number {
     span === Infinity ? min * (1 - part) + max * part : min + part * span;
   // The rounding of either operation can step over the maximum.
   return value > max ? max : value;
+}
+
+/** Fewest decimal values worth drawing from. */
+const VARIED = 10_000;
+
+/**
+ * Draws with as few decimals as leave a choice, and two at least: 440.65, or
+ * 0.3712 between 0 and 1. A range too narrow or too far for that gets floats.
+ */
+function floats(low: number, high: number): Draw<number> {
+  let parts = 100;
+  while (parts < 1e6 && (high - low) * parts < VARIED) parts *= 10;
+  const first = Math.ceil(low * parts);
+  const last = Math.floor(high * parts);
+  if (last - first < VARIED / 2 || !(last - first < 2 ** 53)) {
+    return (random) => floatBetween(random, low, high);
+  }
+  return (random) => {
+    // `+ 0` turns -0 into 0.
+    const value = intBetween(random, first, last) / parts + 0;
+    return value < low ? low : value > high ? high : value;
+  };
 }
 
 const isMultiple = (item: PipeItem) => item.type === "multiple_of";
@@ -227,7 +264,7 @@ function planNumber(
   );
   const [low, high] = fitWindow(-usual, usual, limits.min, limits.max);
   if (steps.length === 0) {
-    return finish((random) => floatBetween(random, low, high));
+    return finish(floats(low, high));
   }
   const furthest = Math.max(-low, high);
   if (

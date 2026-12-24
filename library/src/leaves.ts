@@ -5,7 +5,13 @@
 import type { Faker } from "@faker-js/faker";
 import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import { blobLeaf, instanceLeaf } from "./leaf-objects.ts";
-import { bigintLeaf, dateLeaf, numberLeaf } from "./leaf-number.ts";
+import {
+  bigintLeaf,
+  dateLeaf,
+  type Limits,
+  numberLeaf,
+  readNumber,
+} from "./leaf-number.ts";
 import {
   type Draw,
   drawFrom,
@@ -14,13 +20,15 @@ import {
   type LeafDefaults,
   LeafFailure,
   type LeafSchema,
+  listed,
   oneOf,
   type Pipe,
   readPipe,
 } from "./leaf-pipe.ts";
 import { stringLeaf } from "./leaf-string.ts";
 import { characters, intBetween, randomOf } from "./random.ts";
-import type { SemanticGenerator } from "./semantics.ts";
+import type { SemanticKind } from "./semantic-ranges.ts";
+import type { Meaning } from "./semantics.ts";
 
 export type { LeafDefaults, LeafSchema } from "./leaf-pipe.ts";
 export type { PipeItem } from "./schema.ts";
@@ -29,16 +37,56 @@ import type { PipeItem } from "./schema.ts";
 
 export interface LeafPlan {
   /**
-   * Draws an input of the schema. `semantic` is what the name of the field
-   * suggests, used when nothing in the schema says more than a length. Throws
-   * a {@link MockGenerationError} naming `path` when no value can be drawn.
+   * Draws an input of the schema. `meaning` is what the name of the field
+   * suggests, used when nothing in the schema says more than a length, and
+   * `linked` what follows from the fields next to it, used wherever the schema
+   * accepts it. Throws a {@link MockGenerationError} naming `path` when no
+   * value can be drawn.
    */
-  draw(faker: Faker, path: string, semantic: SemanticGenerator | null): unknown;
+  draw(
+    faker: Faker,
+    path: string,
+    meaning: Meaning | null,
+    linked?: Meaning | null,
+  ): unknown;
   /** Every drawn value passes the whole pipe: it needs no parse to tell. */
   proven: boolean;
+  /** Whether the name of the field may tell something of its value. */
+  named: boolean;
 }
 
 const SEMANTIC_ATTEMPTS = 5;
+/** What follows from given values hardly changes from one draw to the next. */
+const LINKED_ATTEMPTS = 2;
+
+/** What a name has to know of a field to suggest a value for it. */
+interface Field {
+  type: string;
+  kind: SemanticKind;
+  accepts: (value: unknown) => boolean;
+  limits: Limits<number> | undefined;
+}
+
+/** A value that a name suggests and the schema accepts, or `undefined`. */
+function suggest(
+  meaning: Meaning,
+  { type, kind, accepts, limits }: Field,
+  faker: Faker,
+  attempts: number,
+): unknown {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    const value = meaning(faker, kind, limits);
+    if (value === undefined) return undefined;
+    if (typeof value !== type && !(value instanceof Date)) continue;
+    if (accepts(value)) return value;
+    // A price in whole units, or in cents.
+    if (type === "number" && accepts(Math.round(value as number))) {
+      // `+ 0` turns -0 into 0.
+      return Math.round(value as number) + 0;
+    }
+  }
+  return undefined;
+}
 
 /**
  * Plans the drawing of a scalar schema, or returns null for another type.
@@ -60,16 +108,21 @@ export function compileLeaf(
     leaf = impossible(`its pipe cannot be read (${String(error)})`);
   }
   if (!leaf) return null;
-  const { draw, accepts, proven } = leaf;
+  const { draw, kind, accepts, limits, proven } = leaf;
+  const field = kind && accepts ? { type, kind, accepts, limits } : null;
+  const isTold = field !== null && kind !== "constrained";
   return {
     proven,
-    draw(faker, path, semantic) {
+    named: field !== null,
+    draw(faker, path, meaning, linked = null) {
       try {
-        if (semantic !== null && accepts) {
-          for (let attempt = 0; attempt < SEMANTIC_ATTEMPTS; attempt++) {
-            const value: unknown = semantic(faker);
-            if (typeof value === "string" && accepts(value)) return value;
-          }
+        if (linked !== null && field !== null) {
+          const value = suggest(linked, field, faker, LINKED_ATTEMPTS);
+          if (value !== undefined) return value;
+        }
+        if (meaning !== null && isTold) {
+          const value = suggest(meaning, field, faker, SEMANTIC_ATTEMPTS);
+          if (value !== undefined) return value;
         }
         return draw(randomOf(faker), faker, path);
       } catch (error) {
@@ -109,13 +162,13 @@ function compile(
         compileTarget(target, rest, defaults),
       );
     case "number":
-      return numberLeaf(pipe);
+      return named(numberLeaf(pipe), "number", pipe);
     case "bigint":
-      return bigintLeaf(pipe);
+      return named(bigintLeaf(pipe), "bigint", pipe);
     case "date":
-      return dateLeaf(pipe);
+      return named(dateLeaf(pipe), "date", pipe);
     case "boolean":
-      return oneOf([true, false], pipe);
+      return named(oneOf([true, false], pipe), "boolean", pipe);
     case "literal":
       return Number.isNaN(schema["literal"])
         ? impossible("NaN equals no value, not even itself")
@@ -154,6 +207,14 @@ function compile(
     default:
       return null;
   }
+}
+
+/** A name has nothing to add to a list of values. */
+function named(leaf: Leaf, kind: SemanticKind, pipe: Pipe): Leaf {
+  if (listed(pipe.input)) return leaf;
+  return kind === "number" && pipe.input.length > 0
+    ? { ...leaf, kind, ...readNumber(pipe) }
+    : { ...leaf, kind, accepts: pipe.accepts };
 }
 
 function checked<T>(draw: Draw<T>, pipe: Pipe, subject: string): Leaf<T> {
@@ -196,7 +257,7 @@ function anything(pipe: Pipe, defaults: LeafDefaults): Leaf {
 
 function compileInstance(schema: LeafSchema, pipe: Pipe): Leaf {
   const target = schema["class"];
-  if (target === Date) return dateLeaf(pipe);
+  if (target === Date) return named(dateLeaf(pipe), "date", pipe);
   if (target === Blob || target === File)
     return blobLeaf(pipe, target === File);
   return instanceLeaf(schema, pipe);

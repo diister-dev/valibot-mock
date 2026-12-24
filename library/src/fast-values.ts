@@ -7,12 +7,12 @@
  * Everything is prepared on first use, and data of another shape than the
  * expected one, as a locale of the user's may have, is left to faker.
  */
-import { Faker } from "@faker-js/faker";
 import type {
   LocaleDefinition,
   PersonDefinition,
   PersonEntryDefinition,
 } from "@faker-js/faker";
+import { Faker } from "./faker.ts";
 import { characters, intBetween, pickOne, randomOf } from "./random.ts";
 
 /** Draws a text; `about` is what the faker method takes. */

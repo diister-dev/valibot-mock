@@ -1,4 +1,5 @@
 /** Schemas that hold others: objects, tuples, arrays, records, maps, sets. */
+import { relate } from "./coherence.ts";
 import { fillContents, readContents } from "./contents.ts";
 import { isIdentity } from "./identity.ts";
 import { collectionBounds } from "./leaves.ts";
@@ -7,6 +8,7 @@ import {
   type Compile,
   type Compiler,
   FAILED,
+  ignoringNames,
   type Plan,
   run,
 } from "./plan.ts";
@@ -22,7 +24,7 @@ import {
   layoutOf,
   type PipeItem,
 } from "./schema.ts";
-import { normalizeSemanticKey } from "./semantics.ts";
+import { keysOf } from "./semantic-names.ts";
 import {
   ABSENT,
   assign,
@@ -64,8 +66,6 @@ const NO_SIZES: ReadonlySet<string> = new Set();
 
 interface Entry {
   name: string;
-  /** Semantic key its value is drawn under. */
-  key: string;
   mode: number;
   schema: AnySchema;
   /** Made on first use. */
@@ -73,11 +73,13 @@ interface Entry {
 }
 
 export const compileObject: Compile = (head, items, compiler) => {
-  const entries = entryNames(head).map((name): Entry => {
+  const names = entryNames(head);
+  const keysUnder = keysOf(names);
+  const relations = relate(names);
+  const entries = names.map((name): Entry => {
     const schema = head.entries[name];
     return {
       name,
-      key: normalizeSemanticKey(name),
       // An object sees `constructor` in any object: leaving that key out
       // hands Object.prototype's to its schema.
       mode: isOmittable(schema) && !(name in Object.prototype) ? MAY_OMIT : 0,
@@ -90,15 +92,28 @@ export const compileObject: Compile = (head, items, compiler) => {
   return {
     proven: isProven(items, NO_SIZES),
     draw: (state, key) => {
-      const result: Record<string, unknown> = {};
+      let result: Record<string, unknown> = {};
       const { path } = state;
+      const { semantics } = state.options;
       const prefix = below(path);
+      const keys = keysUnder(key);
+      const linked = semantics === null ? null : relations;
       for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]!;
+        const index = linked === null ? i : linked.order[i]!;
+        const entry = entries[index]!;
+        const name = keys[index]!;
         state.path = prefix + entry.name;
         const plan = (entry.plan ??= compiler.plan(entry.schema, state));
-        const value = run(plan, state, entry.key, entry.mode);
+        if (linked !== null) {
+          const meaning = linked.suggest(index, name, result, semantics!);
+          state.link = meaning && { key: name, meaning };
+        }
+        const value = run(plan, state, name, entry.mode);
         if (value !== ABSENT) assign(result, entry.name, value);
+      }
+      if (linked !== null) {
+        state.link = null;
+        if (!linked.isDeclared) result = inOrder(result, entries);
       }
       if (drawRest !== null) drawRest(result, state, key, prefix);
       state.path = path;
@@ -106,6 +121,18 @@ export const compileObject: Compile = (head, items, compiler) => {
     },
   };
 };
+
+/** The same fields, in the order the schema declares them. */
+function inOrder(
+  values: Readonly<Record<string, unknown>>,
+  entries: readonly Entry[],
+): Record<string, unknown> {
+  const ordered: Record<string, unknown> = {};
+  for (const { name } of entries) {
+    if (Object.hasOwn(values, name)) assign(ordered, name, values[name]);
+  }
+  return ordered;
+}
 
 function compileRest(head: AnySchema, compiler: Compiler) {
   const max = Math.min(FREE_REST, compiler.defaults.defaultArrayMaxLength);
@@ -267,6 +294,8 @@ export const compileTuple: Compile = (head, items, compiler) => {
 
 /** Consecutive duplicates that end a collection which is large enough. */
 const PATIENCE = 20;
+/** Draws of a member before what its name suggests is taken for used up. */
+const MAX_NAMED = 5;
 
 /**
  * Grows a collection of distinct members up to a size. A short list of
@@ -366,6 +395,8 @@ function compileCollection<T>(
         return target;
       }
       let current = members;
+      /** Members drawn since the last new one. */
+      let draws = 0;
       try {
         grow(
           state,
@@ -378,7 +409,9 @@ function compileCollection<T>(
           () => {
             current = members;
             state.path = values === null ? prefix + count(target) : path;
-            return run(members, state, key, 0);
+            const draw = () => run(members, state, key, 0);
+            // There are only so many countries.
+            return ++draws > MAX_NAMED ? ignoringNames(state, draw) : draw();
           },
           (one) => {
             let drawn: unknown;
@@ -388,6 +421,7 @@ function compileCollection<T>(
               drawn = run(values, state, key, 0);
             }
             add(target, one, drawn);
+            draws = 0;
           },
         );
       } catch (error) {

@@ -7,6 +7,7 @@
  */
 import { type AnySchema, isAltering, type PipeItem } from "./schema.ts";
 import { isIdentity } from "./identity.ts";
+import { ignoringNames } from "./plan.ts";
 import { failure, type State } from "./state.ts";
 
 type Predicate = (item: unknown, index: number, array: unknown[]) => unknown;
@@ -87,7 +88,9 @@ export function fillContents(
 function drawUntil(state: State, draw: () => boolean): void {
   const { maxAttempts } = state.options;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (draw()) return;
+    // The predicate may refuse whatever the name of the array suggests.
+    const isNamed = attempt < maxAttempts / 2;
+    if (isNamed ? draw() : ignoringNames(state, draw)) return;
   }
   throw failure(state, "array", "no item satisfies the checks of the array");
 }
