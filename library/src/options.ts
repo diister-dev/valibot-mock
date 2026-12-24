@@ -28,12 +28,23 @@ export function resolveOptions(options: MockGeneratorOptions): ResolvedOptions {
   return {
     maxAttempts: readAttempts(options, "maxAttempts", 100),
     optionalProbability: readProbability(options),
-    semantics:
-      options.semantics === false
-        ? null
-        : createSemanticTable(options.semantics),
+    semantics: readSemantics(options),
     resolve: options.resolve ?? null,
   };
+}
+
+function readSemantics({
+  semantics = {},
+}: MockGeneratorOptions): SemanticTable | null {
+  if (semantics === false) return null;
+  for (const [key, generator] of Object.entries(semantics)) {
+    if (generator !== undefined && typeof generator !== "function") {
+      throw new TypeError(
+        `Invalid option "semantics": expected a function for "${key}", received ${typeof generator}`,
+      );
+    }
+  }
+  return createSemanticTable(semantics);
 }
 
 /** Largest free size of a set, a map or a record when no option tells. */
@@ -143,6 +154,14 @@ function localeChain(
   locale: LocaleDefinition | LocaleDefinition[] = english,
 ): LocaleDefinition | LocaleDefinition[] {
   const chosen = Array.isArray(locale) ? locale : [locale];
+  for (const one of chosen) {
+    if (typeof one !== "object" || one === null) {
+      throw new TypeError(
+        'Invalid option "faker.locale": expected a locale definition, ' +
+          `e.g. locales.fr, received ${typeof one === "string" ? `"${one}"` : typeof one}`,
+      );
+    }
+  }
   const [first = english] = chosen;
   if (chosen.length > 1) return [...new Set([...chosen, english])];
   if (first === english) return english;

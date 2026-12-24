@@ -102,7 +102,9 @@ const docsOf = (file: string) =>
 const examples = [
   ...extractExamples("README.md", readme),
   ...extractExamples("mod.ts", docsOf("mod.ts")),
-  ...extractExamples("core.ts", docsOf("core.ts")),
+  ...["core.ts", "src/generator.ts", "src/types.ts", "src/fake.ts"].flatMap(
+    (file) => extractExamples(file, docsOf(file)),
+  ),
 ];
 
 /** One program for all the examples, which exist in memory only. */

@@ -27,7 +27,15 @@ interface Failure {
 }
 
 const FAILURES: Record<string, Failure> = {
-  never: { schema: v.never(), message: "never" },
+  never: {
+    schema: v.never(),
+    message:
+      'Cannot generate a value at "a" (schema type "never"): it accepts no value',
+  },
+  "custom schema with a message": {
+    schema: v.custom(() => false, "expected a duck"),
+    message: "its check refuses every value tried: expected a duck; give",
+  },
   "missing schema": { schema: undefined, message: "expected a schema" },
   "unknown type": {
     schema: { ...v.string(), type: "surprise" },
@@ -77,11 +85,13 @@ const FAILURES: Record<string, Failure> = {
       v.string(),
       v.check(() => false, "refused"),
     ),
-    message: "refused",
+    message:
+      'Cannot generate a value at "a" (schema type "string"): no valid value ' +
+      "was found in 100 attempts: refused; give the field a fake()",
   },
   "check that throws": {
     schema: v.pipe(v.string(), v.check(boom)),
-    message: "boom",
+    message: "a check or a transformation threw: boom;",
     cause: "boom",
   },
   "transformation that throws": {
@@ -107,6 +117,15 @@ const FAILURES: Record<string, Failure> = {
     ),
     message: "too short",
   },
+  "fake() with an output": {
+    schema: v.pipe(
+      v.string(),
+      v.isoDate(),
+      v.transform((text) => new Date(text)),
+      fake(() => new Date()),
+    ),
+    message: "it returns the input of the schema, before any transformation",
+  },
   "fake() returning a promise": {
     schema: v.pipe(
       v.string(),
@@ -118,6 +137,13 @@ const FAILURES: Record<string, Failure> = {
     schema: v.string(),
     message: 'resolve() returned an invalid value at path "a"',
     options: { resolve: ({ path }) => (path === "a" ? 1 : SKIP) },
+  },
+  "resolve() without an answer": {
+    schema: v.string(),
+    message: "return SKIP to leave a node to the generator",
+    options: {
+      resolve: ({ path }) => (path === "a" ? undefined : SKIP),
+    },
   },
   "resolve() that throws": {
     schema: v.string(),
@@ -134,6 +160,20 @@ const FAILURES: Record<string, Failure> = {
     options: { semantics: { a: (() => undefined) as never } },
   },
 };
+
+test("what is not a function is refused as a generator at once", () => {
+  assertThrows(
+    () => fake("x" as never),
+    TypeError,
+    "fake() expects a function that returns a value, received string",
+  );
+  assertThrows(
+    () =>
+      createMockGenerator(v.string(), { semantics: { city: "Lyon" as never } }),
+    TypeError,
+    'Invalid option "semantics": expected a function for "city", received string',
+  );
+});
 
 function generatorOf({ schema, options }: Failure) {
   return createMockGenerator(v.object({ a: schema as v.GenericSchema }), {

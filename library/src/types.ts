@@ -6,6 +6,19 @@ import type { SemanticGenerator, SemanticValue } from "./semantics.ts";
  * Sentinel a `resolve` hook returns to decline a node (falls through to
  * normal generation). Declining a node and resolving it to `undefined` are
  * different answers.
+ *
+ * @example
+ * ```ts
+ * import * as v from "valibot";
+ * import { createMockGenerator, SKIP } from "@diister/valibot-mock";
+ *
+ * const PostSchema = v.object({ authorId: v.string(), title: v.string() });
+ * const posts = createMockGenerator(PostSchema, {
+ *   resolve: ({ path }) => (path === "authorId" ? "user-1" : SKIP),
+ * });
+ *
+ * console.log(posts.generate().authorId); // "user-1"
+ * ```
  */
 export const SKIP: unique symbol = Symbol("valibot-mock/skip");
 

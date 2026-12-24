@@ -241,7 +241,8 @@ options; a larger maximum does not make values longer. When
 minimal ones. Checks and recursive schemas come first.
 
 A numeric option that is `NaN` or infinite, a negative size, a probability out of
-range or an invalid `refDate` throws a `RangeError`. Fewer than 1 attempt means 1.
+range or an invalid `refDate` throws a `RangeError`; a `locale` given by its name
+instead of its definition throws a `TypeError`. Fewer than 1 attempt means 1.
 
 #### Returns
 

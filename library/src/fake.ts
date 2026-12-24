@@ -44,11 +44,17 @@ const FAKE_GENERATOR = Symbol.for("fake_generator");
  * ```
  *
  * @param generator - Function that receives faker instance and context, returns the generated value
+ * @throws {TypeError} When the generator is not a function.
  * @returns A metadata transformation that can be used in a Valibot pipe
  */
 export function fake<TInput>(
   generator: FakeGeneratorFn<unknown>,
 ): v.MetadataAction<TInput, Record<string | symbol, unknown>> {
+  if (typeof generator !== "function") {
+    throw new TypeError(
+      `fake() expects a function that returns a value, received ${typeof generator}`,
+    );
+  }
   return v.metadata({ [FAKE_GENERATOR]: generator });
 }
 

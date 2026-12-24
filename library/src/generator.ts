@@ -23,10 +23,24 @@ import type { MockGenerator, MockGeneratorOptions } from "./types.ts";
 /**
  * Creates a mock generator from a Valibot schema
  *
+ * @example
+ * ```ts
+ * import * as v from "valibot";
+ * import { createMockGenerator } from "@diister/valibot-mock";
+ *
+ * const UserSchema = v.object({ email: v.pipe(v.string(), v.email()) });
+ * const users = createMockGenerator(UserSchema, { faker: { seed: 1 } });
+ *
+ * console.log(users.generate().email);
+ * console.log(users.generateMany(3).length); // 3
+ * ```
+ *
  * @param schema - The Valibot schema to use for generation
  * @param options - Configuration options
  * @returns A mock generator
  * @throws {RangeError} When an option is not a usable number or date.
+ * @throws {TypeError} When a semantic generator is not a function, or a locale
+ * not a definition.
  */
 export function createMockGenerator<TSchema extends v.GenericSchema>(
   schema: TSchema,

@@ -36,6 +36,16 @@ for (const [name, options] of INVALID) {
   });
 }
 
+test("a locale is a definition, not its name", () => {
+  for (const locale of ["fr", ["fr"], [locales.fr, null]] as never[]) {
+    assertThrows(
+      () => createMockGenerator(v.string(), { faker: { locale } }),
+      TypeError,
+      'Invalid option "faker.locale": expected a locale definition, e.g. locales.fr',
+    );
+  }
+});
+
 test("fewer than one attempt means one", () => {
   for (const attempts of [0, -5, 0.5]) {
     const generator = createMockGenerator(v.object({ a: v.string() }), {

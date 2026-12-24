@@ -147,7 +147,9 @@ function behindFallback(): typeof parseWith {
 /** The first reason of a refusal, truncated: a message may quote the value. */
 export function reasonOf(refusal: Refusal): string {
   if (refusal === null) return "";
-  if ("error" in refusal) return messageOf(refusal.error);
+  if ("error" in refusal) {
+    return `a check or a transformation threw: ${messageOf(refusal.error)}`;
+  }
   const issue = refusal.issues[0]!;
   const where = v.getDotPath(issue);
   const text = `${where ? `${where}: ` : ""}${issue.message}`;

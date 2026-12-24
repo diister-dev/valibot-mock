@@ -9,6 +9,7 @@
  */
 import { messageOf, MockGenerationError, shown } from "./errors.ts";
 import { fakesOf } from "./fake.ts";
+import { isIdentity } from "./identity.ts";
 import type { LeafDefaults } from "./leaves.ts";
 import { createTrace } from "./links.ts";
 import { createBudget, patienceOf, repair } from "./repair.ts";
@@ -227,17 +228,13 @@ function drawChecked(
 }
 
 export function exhausted(plan: Plan, state: State): MockGenerationError {
-  const { maxAttempts } = state.options;
   const reason = reasonOf(state.refusal);
-  return new MockGenerationError(
-    `Max attempts reached for schema type: ${plan.schema.type} at "${shown(state.path)}"` +
-      ` (${maxAttempts} attempts)${reason ? `: ${reason}` : ""}` +
-      " ; give the field a fake() or a resolve() hook",
-    {
-      path: state.path,
-      schemaType: plan.schema.type,
-      cause: causeOf(state.refusal),
-    },
+  return failure(
+    state,
+    plan.schema.type,
+    `no valid value was found in ${state.options.maxAttempts} attempts` +
+      `${reason ? `: ${reason}` : ""}; give the field a fake() or a resolve() hook`,
+    causeOf(state.refusal),
   );
 }
 
@@ -255,7 +252,10 @@ function askHooks(plan: Plan, state: State): unknown {
         plan,
         state,
         "resolve() returned an invalid value",
-        reasonsOf(state.refusal),
+        reasonsOf(state.refusal) +
+          (value === undefined
+            ? "; return SKIP to leave a node to the generator"
+            : ""),
         causeOf(state.refusal),
       );
     }
@@ -272,7 +272,10 @@ function askHooks(plan: Plan, state: State): unknown {
     plan,
     state,
     `fake() returned no valid value in ${maxAttempts} attempts`,
-    reasonOf(state.refusal),
+    reasonOf(state.refusal) +
+      (isIdentity(plan.schema)
+        ? ""
+        : "; it returns the input of the schema, before any transformation"),
     causeOf(state.refusal),
   );
 }

@@ -203,7 +203,7 @@ function compile(
     case "custom":
       return customLeaf(schema, pipe);
     case "never":
-      return impossible("never accepts no value");
+      return impossible("it accepts no value");
     default:
       return null;
   }
@@ -301,8 +301,10 @@ function customLeaf(schema: LeafSchema, pipe: Pipe): Leaf {
           if (accepted && pipe.accepts(value)) return value;
         }
       }
+      const { message } = schema;
       throw new LeafFailure(
-        "its check refuses every value tried;" +
+        "its check refuses every value tried" +
+          `${typeof message === "string" ? `: ${message}` : ""};` +
           " give the field a fake() or a resolve() hook",
       );
     },
