@@ -92,18 +92,7 @@ export function blobLeaf(pipe: Pipe, isFile: boolean): Leaf<Blob> {
     const lastModified = latestInstant(faker) - Math.floor(random() * YEAR);
     return withType(new File([content], name, { type, lastModified }), type);
   };
-  const covered = [
-    ...["blob", "file", "any", "unknown", "mime_type"],
-    ...["size", "min_size", "max_size"],
-  ];
-  return pipe.within(new Set(covered))
-    ? { proven: pipe.known, draw }
-    : drawFrom(
-        [() => ({ draw, live: true })],
-        pipe,
-        20,
-        isFile ? "file" : "blob",
-      );
+  return drawFrom([() => draw], pipe, isFile ? "file" : "blob");
 }
 
 function prose(random: Random, size: number): string {
@@ -192,9 +181,7 @@ export function instanceLeaf(schema: LeafSchema, pipe: Pipe): Leaf {
     }
     return value;
   };
-  return pipe.within(new Set(["any", "unknown"]))
-    ? { proven: pipe.known, draw }
-    : drawFrom([() => ({ draw, live: true })], pipe, 20, `instance of ${name}`);
+  return drawFrom([() => draw], pipe, `instance of ${name}`);
 }
 
 /** Transformations of an array that keep its length. */

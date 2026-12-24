@@ -186,11 +186,11 @@ function compile(
     case "nan":
       return oneOf([Number.NaN], pipe);
     case "symbol":
-      return checked(() => Symbol("mock"), pipe, "symbol");
+      return drawFrom([() => () => Symbol("mock")], pipe, "symbol");
     case "function":
-      return checked(() => () => undefined, pipe, "function");
+      return drawFrom([() => () => () => undefined], pipe, "function");
     case "promise":
-      return checked(() => Promise.resolve(), pipe, "promise");
+      return drawFrom([() => () => Promise.resolve()], pipe, "promise");
     case "file":
       return blobLeaf(pipe, true);
     case "blob":
@@ -216,14 +216,6 @@ function named(leaf: Leaf, kind: SemanticKind, pipe: Pipe): Leaf {
     ? { ...leaf, kind, ...readNumber(pipe) }
     : { ...leaf, kind, accepts: pipe.accepts };
 }
-
-function checked<T>(draw: Draw<T>, pipe: Pipe, subject: string): Leaf<T> {
-  return pipe.within(NOTHING)
-    ? { proven: pipe.known, draw }
-    : drawFrom([() => ({ draw, live: true })], pipe, 20, subject);
-}
-
-const NOTHING: ReadonlySet<string> = new Set();
 
 /** A schema of any type, those that hold others drawn by the caller. */
 function compileTarget(
@@ -252,7 +244,7 @@ function anything(pipe: Pipe, defaults: LeafDefaults): Leaf {
       return compileTarget({ type: target }, pipe.items, defaults);
     }
   }
-  return checked((_, faker) => faker.lorem.word(), pipe, "value");
+  return drawFrom([() => (_, faker) => faker.lorem.word()], pipe, "value");
 }
 
 function compileInstance(schema: LeafSchema, pipe: Pipe): Leaf {

@@ -2,9 +2,9 @@
  * What the pipe of a scalar schema demands of its input, and the drawing of
  * values that meet it.
  */
-import type { Faker } from "@faker-js/faker";
+import { english, Faker } from "./faker.ts";
 import type { Limits } from "./leaf-number.ts";
-import type { Random } from "./random.ts";
+import { fixedRandom, type Random } from "./random.ts";
 import type { PipeItem } from "./schema.ts";
 import type { SemanticKind } from "./semantic-ranges.ts";
 
@@ -36,8 +36,6 @@ export interface Leaf<T = unknown> {
   proven: boolean;
   /** Nothing can be drawn: why. */
   impossible?: string;
-  /** Few of the values drawn while compiling met the constraints. */
-  doubtful?: boolean;
   /**
    * What the name of the field may tell the value of, and whether the pipe
    * takes that one. Not set when the schema lists its values.
@@ -48,26 +46,8 @@ export interface Leaf<T = unknown> {
   limits?: Limits<number>;
 }
 
-/** A way to draw values, tried before the ones that follow it. */
-export interface Tier<T> {
-  draw: Draw<T>;
-  /** Every value meets every constraint: it is returned unchecked. */
-  certain?: boolean;
-  /** May return null, whatever it says of the values it does return. */
-  misses?: boolean;
-  /** Draws before the next way is tried, all of the allowance by default. */
-  attempts?: number;
-  /** Needs a real faker, so it cannot be rehearsed when compiling. */
-  live?: boolean;
-  /**
-   * The constraints are known to have values and most draws to be one: the ways
-   * that follow are only prepared once every attempt at this one has missed.
-   */
-  sufficient?: boolean;
-}
-
 /** Prepares a way to draw, or tells why there is none. */
-export type Way<T> = () => Tier<T> | string;
+export type Way<T> = () => Draw<T> | string;
 
 /** Why a value cannot be drawn; the path is added where it is known. */
 export class LeafFailure extends Error {
@@ -198,8 +178,11 @@ export interface Pipe {
   items: readonly PipeItem[];
   /** Items that constrain the input: all those before {@link change}. */
   input: readonly PipeItem[];
-  /** Items before the first fold, which constrain the input whatever it is. */
-  strict: readonly PipeItem[];
+  /**
+   * What the input can be drawn from: as a value every fold leaves alone, so
+   * that what follows them applies to it, or from what comes before them.
+   */
+  inputs: readonly (readonly PipeItem[])[];
   /** The first item that makes something else of the value. */
   change: PipeItem | undefined;
   /** Items after {@link change}. */
@@ -257,10 +240,18 @@ export function readPipe(items: readonly PipeItem[]): Pipe {
     } else if (item.kind !== "metadata") known = false;
   }
   const end = change < 0 ? items.length : change;
+  // A fold only matters to what follows it, or when it brings a bound.
+  const isFolded =
+    fold >= 0 &&
+    items
+      .slice(fold, end)
+      .some((item) => roleOf(item) !== "fold" || /_value$/.test(item.type));
   return {
     items,
     input: items.slice(0, end),
-    strict: items.slice(0, fold < 0 ? end : Math.min(fold, end)),
+    inputs: isFolded
+      ? [items.slice(0, end), items.slice(0, fold)]
+      : [items.slice(0, end)],
     change: items[end],
     rest: items.slice(end + 1),
     known,
@@ -274,23 +265,6 @@ export function readPipe(items: readonly PipeItem[]): Pipe {
     },
     within: (types) => judged.every((type) => types.has(type)),
   };
-}
-
-/**
- * Plans the input as a value every fold leaves alone, so that what follows
- * them applies to it, or failing that from what comes before them. In the
- * second case nothing is `certain`: the whole pipe has to accept the value.
- */
-export function planInput<T>(
-  pipe: Pipe,
-  plan: (items: readonly PipeItem[], certain: boolean) => Leaf<T>,
-): Leaf<T> {
-  const leaf = plan(pipe.input, true);
-  if (leaf.impossible === undefined && !leaf.doubtful) return leaf;
-  if (pipe.strict.length === pipe.input.length) return leaf;
-  const strict = plan(pipe.strict, false);
-  const better = strict.impossible === undefined && !strict.doubtful;
-  return better || leaf.impossible !== undefined ? strict : leaf;
 }
 
 /** The values a closed list among the items leaves, or null without one. */
@@ -410,16 +384,14 @@ export function impossible(reason: string, pattern?: string): Leaf<never> {
 }
 
 /** Values of a closed list, those the pipe refuses left out. */
-export function oneOf<T>(
-  values: readonly T[],
-  pipe: Pipe,
-  none = "it has no option",
-): Leaf<T> {
+export function oneOf<T>(values: readonly T[], pipe: Pipe): Leaf<T> {
   const accepted = values.filter(pipe.accepts);
   const { length } = accepted;
   if (length === 0) {
     return impossible(
-      values.length === 0 ? none : "no allowed value satisfies the pipe",
+      values.length === 0
+        ? "it has no option"
+        : "no allowed value satisfies the pipe",
     );
   }
   const only = accepted[0]!;
@@ -432,105 +404,89 @@ export function oneOf<T>(
   };
 }
 
-/** Stands in for faker while compiling, when dates need a reference. */
-const REHEARSAL_FAKER = {
-  defaultRefDate: () => new Date(1735689600000),
-} as unknown as Faker;
-
-/** A fixed sequence, so that a plan does not depend on when it is made. */
-function rehearsalRandom(): Random {
-  let state = 0x2545f491;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) | 0;
-    return ((state ^ (state >>> 16)) >>> 0) / 4294967296;
-  };
-}
-
+/** Draws of one value before giving up. */
+const ATTEMPTS = 100;
+const NOTHING: ReadonlySet<string> = new Set();
 const REHEARSALS = 32;
 /** Accepted rehearsals that make a way good enough to do without others. */
 const ENOUGH = 8;
 
 /** How many of a few draws, always the same, are accepted, up to enough. */
-function rehearse<T>(
-  draw: Draw<T>,
-  accepts: (value: unknown) => boolean,
-): number {
-  const random = rehearsalRandom();
+function rehearse<T>(draw: Draw<T>, accepts: Pipe["accepts"]): number {
+  const random = fixedRandom();
+  const faker = new Faker({
+    locale: english,
+    randomizer: { next: random, seed() {} },
+  });
+  faker.setDefaultRefDate("2025-01-01T00:00:00Z");
   let hits = 0;
-  try {
-    for (let i = 0; i < REHEARSALS && hits < ENOUGH; i++) {
-      const value = draw(random, REHEARSAL_FAKER, "");
-      if (value !== null && accepts(value)) hits++;
-    }
-  } catch (error) {
-    // A draw resting on another one that finds nothing.
-    if (!(error instanceof LeafFailure)) throw error;
+  for (let i = 0; i < REHEARSALS && hits < ENOUGH; i++) {
+    const value = draw(random, faker, "");
+    if (value !== null && accepts(value)) hits++;
   }
   return hits;
 }
 
 /**
- * Draws from the first way that yields an accepted value. Ways are prepared in
- * order until one does well in rehearsal; those that never do are dropped,
- * unless there is no other.
+ * Draws from the first way, the most realistic one. The others are only
+ * prepared once it misses: those that do well in rehearsal are then kept.
  */
 export function drawFrom<T>(
   ways: readonly Way<T>[],
-  pipe: Pipe,
-  attempts: number,
+  pipe: Pick<Pipe, "accepts" | "known" | "within">,
   subject: string,
-  pattern?: string,
+  {
+    attempts = ATTEMPTS,
+    pattern,
+    met = NOTHING,
+  }: {
+    attempts?: number;
+    pattern?: string | undefined;
+    /** Items that a single way meets by construction, without ever missing. */
+    met?: ReadonlySet<string>;
+  } = {},
 ): Leaf<T> {
-  const { accepts, known: proven } = pipe;
-  const rehearsed: { tier: Tier<T>; hits: number }[] = [];
-  let reason: string | undefined;
-  for (let i = 0; i < ways.length; i++) {
-    const tier = ways[i]!();
-    if (typeof tier === "string") {
-      // The ways go from the narrowest to the most general one.
-      reason = tier;
-      continue;
+  const { accepts, known } = pipe;
+  let reason = `no ${subject} fits`;
+  let at = 0;
+  const next = (): Draw<T> | null => {
+    while (at < ways.length) {
+      const way = ways[at++]!();
+      if (typeof way !== "string") return way;
+      reason = way;
     }
-    const sure = tier.certain && !tier.misses;
-    if (sure && rehearsed.length === 0) return { proven, draw: tier.draw };
-    const hits = tier.live || sure ? ENOUGH : rehearse(tier.draw, accepts);
-    rehearsed.push({ tier, hits });
-    if (tier.sufficient) {
-      const others = ways.slice(i + 1);
-      let rest: Leaf<T> | undefined;
-      const draw: Draw<T> = (random, faker, path) => {
-        rest ??= drawFrom(others, pipe, attempts, subject, pattern);
-        return rest.draw(random, faker, path);
-      };
-      rehearsed.push({
-        tier: { draw, certain: true, attempts: 1 },
-        hits: ENOUGH,
-      });
-      break;
+    return null;
+  };
+  const first = next();
+  if (first === null) return impossible(reason, pattern);
+  if (ways.length === 1 && pipe.within(met)) {
+    return { proven: known, draw: first };
+  }
+
+  const select = (): readonly Draw<T>[] => {
+    // A way that has no rival may run code of the caller's: not for rehearsing.
+    if (at === ways.length) return [first];
+    const all: Draw<T>[] = [];
+    const kept: Draw<T>[] = [];
+    for (let draw: Draw<T> | null = first; draw !== null; draw = next()) {
+      all.push(draw);
+      const hits = rehearse(draw, accepts);
+      if (hits > 0) kept.push(draw);
+      if (hits === ENOUGH) break;
     }
-    if (!tier.live && hits === ENOUGH) break;
-  }
-  if (rehearsed.length === 0) {
-    return impossible(reason ?? `no ${subject} fits`, pattern);
-  }
-  const doubtful = rehearsed.every(({ hits }) => hits < ENOUGH);
-  const hopeless = rehearsed.every(({ hits }) => hits === 0);
-  const tiers = rehearsed
-    .filter(({ hits }) => hits > 0 || hopeless)
-    .map(({ tier }) => ({
-      draw: tier.draw,
-      certain: tier.certain === true,
-      attempts: Math.min(attempts, tier.attempts ?? attempts),
-    }));
+    return kept.length > 0 ? kept : all;
+  };
+  let selected: readonly Draw<T>[] | undefined;
   return {
-    proven,
-    ...(doubtful ? { doubtful } : {}),
+    proven: known,
     draw(random, faker, path) {
-      for (let i = 0; i < tiers.length; i++) {
-        const tier = tiers[i]!;
-        for (let attempt = 0; attempt < tier.attempts; attempt++) {
-          const value = tier.draw(random, faker, path);
-          if (value !== null && (tier.certain || accepts(value))) return value;
+      const value = first(random, faker, path);
+      if (value !== null && accepts(value)) return value;
+      selected ??= select();
+      for (const draw of selected) {
+        for (let attempt = 0; attempt < attempts; attempt++) {
+          const value = draw(random, faker, path);
+          if (value !== null && accepts(value)) return value;
         }
       }
       throw new LeafFailure(
