@@ -11,7 +11,7 @@ import { messageOf, MockGenerationError, shown } from "./errors.ts";
 import { fakesOf } from "./fake.ts";
 import type { LeafDefaults } from "./leaves.ts";
 import { createTrace } from "./links.ts";
-import { MAX_REPAIRS, patienceOf, repair } from "./repair.ts";
+import { createBudget, patienceOf, repair } from "./repair.ts";
 import {
   type AnySchema,
   isAltering,
@@ -187,13 +187,15 @@ function drawChecked(
   const { refused } = state.memory;
   const again = unlinked(key);
   const patience = patienceOf(plan, state);
+  const budget = createBudget();
   const { trace } = state;
   if (state.nesting++ === 0) state.refusals = 0;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt === MAX_TRUSTED && !isScalar(layoutOf(plan.schema).head)) {
       state.memory.distrust = true;
     }
-    const isRepaired = attempt >= patience && attempt < patience + MAX_REPAIRS;
+    const isRepaired =
+      attempt >= patience && budget.barren > 0 && budget.cost > 0;
     if (isRepaired) state.trace ??= createTrace();
     // What the draw throws is not retried: the node below did already.
     const under = attempt === 0 ? key : again;
@@ -209,7 +211,7 @@ function drawChecked(
     } else {
       refused.set(plan, (refused.get(plan) ?? 0) + 1);
       if (++state.refusals > MAX_REFUSALS) break;
-      isAccepted = isRepaired && repair(plan, state, value, patience);
+      isAccepted = isRepaired && repair(plan, state, value, patience, budget);
     }
     state.trace = trace;
     if (isAccepted) {

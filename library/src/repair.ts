@@ -22,7 +22,7 @@ import {
 } from "./links.ts";
 import { attempt, FAILED, isValid, MAX_REFUSALS, type Plan } from "./plan.ts";
 import { UNNAMED } from "./semantics.ts";
-import { ABSENT, assign, NO_EMPTY, type State } from "./state.ts";
+import { ABSENT, assign, MAY_OMIT, NO_EMPTY, type State } from "./state.ts";
 import { copyDates } from "./validate.ts";
 
 /**
@@ -34,10 +34,23 @@ const PATIENCE = 10;
 const REDRAWS = 6;
 /** Refusals in a row, over all the values of a generator, that make both 1. */
 const MAX_PATIENT = 40;
-/** Refused draws of one value that are edited. */
-export const MAX_REPAIRS = 2;
-/** Edits tried on each of them. */
+/** Edits tried on one refused draw. */
 const MAX_EDITS = 50;
+/** Refused draws in a row, none of them helped by an edit, before the last. */
+const MAX_BARREN = 10;
+/** What all the edits may cost: each counts for the fields it depends on. */
+const MAX_COST = 100_000;
+
+/** What is left for the repairs of one node. */
+export interface Budget {
+  barren: number;
+  cost: number;
+}
+
+export const createBudget = (): Budget => ({
+  barren: MAX_BARREN,
+  cost: MAX_COST,
+});
 
 /** How many draws of a value are refused before one is edited. */
 export function patienceOf(plan: Plan, { memory, options }: State): number {
@@ -55,10 +68,13 @@ export function repair(
   state: State,
   value: unknown,
   patience: number,
+  budget: Budget,
 ): boolean {
+  budget.barren--;
   if (!isHolder(value)) return false;
   const { path, refusal } = state;
-  const isRepaired = edit(plan, state, value, patience === 0 ? 1 : REDRAWS);
+  const redraws = patience === 0 ? 1 : REDRAWS;
+  const isRepaired = edit(plan, state, value, redraws, budget);
   state.path = path;
   // A value copied from another field may hold more than its schema keeps.
   if (isRepaired) state.foreign = true;
@@ -72,6 +88,7 @@ function edit(
   state: State,
   value: object,
   redraws: number,
+  budget: Budget,
 ): boolean {
   const { path } = state;
   const trace = state.trace!;
@@ -103,7 +120,9 @@ function edit(
     const changes: Change[] = [];
     const tools = createTools(state, changes);
     for (const _ of edits(links, tools, redraws)) {
-      if (--left < 0 || ++state.refusals > MAX_REFUSALS) return false;
+      budget.cost -= links.fields.length;
+      if (--left < 0 || budget.cost < 0) return false;
+      if (++state.refusals > MAX_REFUSALS) return false;
       if (isValid(plan, state, value)) {
         const from = changes.length;
         if (!follow(links, tools, changes)) return true;
@@ -120,6 +139,7 @@ function edit(
           (next.count < current.count ||
             next.reads.length > current.reads.length));
       if (isCloser) {
+        if (next.stage > current.stage) budget.barren = MAX_BARREN;
         current = next;
         break;
       }
@@ -148,7 +168,10 @@ const contentOf = ({ holder, name }: Field) =>
 
 const isRepeated = ({ pattern }: Field) => pattern.includes(`.${EVERY}`);
 
-function groupBy<T>(all: readonly T[], keyOf: (one: T) => string): T[][] {
+function indexBy<T>(
+  all: readonly T[],
+  keyOf: (one: T) => string,
+): Map<string, T[]> {
   const groups = new Map<string, T[]>();
   for (const one of all) {
     const key = keyOf(one);
@@ -156,8 +179,12 @@ function groupBy<T>(all: readonly T[], keyOf: (one: T) => string): T[][] {
     if (group === undefined) groups.set(key, [one]);
     else group.push(one);
   }
-  return [...groups.values()];
+  return groups;
 }
+
+const groupBy = <T>(all: readonly T[], keyOf: (one: T) => string) => [
+  ...indexBy(all, keyOf).values(),
+];
 
 /** How a strategy acts on the value. Each edit made is followed by a yield. */
 interface Tools {
@@ -334,11 +361,19 @@ function asDeclared(row: Field[]): Field[] {
 }
 
 /** One that requires the others: none is left empty. */
-function* fill({ free }: Links, { redraw }: Tools): Edits {
+function* fill({ free }: Links, { pick, redraw, write }: Tools): Edits {
   const filled = free
     .filter((field) => kindOf(contentOf(field)) === EMPTY)
     .map((field) => redraw(field, { filled: true }));
   if (filled.includes(true)) yield;
+  // Or one that wants a single one of them.
+  const loose = free.filter(({ drawn }) => (drawn!.mode & MAY_OMIT) !== 0);
+  if (loose.length < 2) return;
+  const kept = pick(loose);
+  if (redraw(kept, { filled: true })) {
+    write(loose, (field) => (field === kept ? undefined : ABSENT));
+    yield;
+  }
 }
 
 /** Draws before an item is given up for being like another. */
@@ -349,14 +384,17 @@ function* tellApart(
   { fields, free, lists, isFixed }: Links,
   { redraw, resize }: Tools,
 ): Edits {
+  const changeable = new Set(free);
   for (const list of lists) {
+    const start = list.path === "" ? 0 : list.path.length + 1;
+    const rows = indexBy(fields, ({ path }) =>
+      path.startsWith(list.path) ? path.slice(start).split(".", 1)[0]! : "",
+    );
     const seen = new Set<string>();
     let isChanged = false;
     const isKept = list.items.map((_, index) => {
-      const start = `${list.path === "" ? "" : `${list.path}.`}${index}.`;
-      const isInside = ({ path }: Field) => `${path}.`.startsWith(start);
-      const row = fields.filter(isInside);
-      const loose = free.filter(isInside);
+      const row = rows.get(String(index)) ?? [];
+      const loose = row.filter((field) => changeable.has(field));
       const read = () =>
         row.map(contentOf).map(String).join("\n").toLowerCase();
       for (let i = 0; i < MAX_TWINS && loose.length > 0; i++) {
@@ -408,11 +446,22 @@ function* addUp(links: Links, { random, write }: Tools): Edits {
   const numbers = links.fields.filter(isNumber);
   const targets = links.targets.filter(isNumber);
   const patterns = groupBy(targets, ({ pattern }) => pattern);
+  const near = indexBy(links.fields, ({ within }) => within);
+  const lines = groupBy(numbers, ({ within }) => within);
+  // The number of items, or the index of one.
+  const counts = links.lists.flatMap(({ items: { length } }) => [
+    length,
+    Math.floor(random() * length),
+  ]);
   for (const group of patterns.slice(0, MAX_SUMMED)) {
     // On every line at once, each from the numbers of the same line.
-    const totals = group.map((field) =>
-      totalsOf(field, numbers, links.lists, random),
-    );
+    const totals = group.map((field) => [
+      ...new Set([
+        ...counts,
+        ...durations(near.get(field.within)!),
+        ...totalsOf(field, lines),
+      ]),
+    ]);
     for (let i = 0; i < totals[0]!.length; i++) {
       if (write(group, (_, index) => totals[index]![i])) yield;
     }
@@ -435,25 +484,30 @@ function* addUp(links: Links, { random, write }: Tools): Edits {
 /** Terms whose sign is also tried reversed. */
 const MAX_SIGNED = 3;
 
+/** The time between the first two instants, in days, hours and minutes. */
+function durations(fields: readonly Field[]): number[] {
+  const [from, to] = fields.map(contentOf).flatMap((one) => {
+    const time = one instanceof Date ? one.getTime() : readIso(String(one));
+    return time === undefined ? [] : [time];
+  });
+  if (from === undefined || to === undefined) return [];
+  return [DAY, DAY / 24, DAY / 1440].flatMap((unit) => {
+    const count = Math.abs(to - from) / unit;
+    return [Math.round(count), Math.ceil(count), Math.floor(count)];
+  });
+}
+
 /** What a number may be, computed from the others. */
-function totalsOf(
-  field: Field,
-  numbers: readonly Field[],
-  lists: readonly List[],
-  random: () => number,
-): number[] {
-  const isNear = ({ within }: Field) => within === field.within;
-  const others = numbers.filter((other) => other !== field);
-  const terms = others.filter(isNear).map(numberOf);
-  const lines = groupBy(
-    isRepeated(field) ? [] : others.filter((other) => !isNear(other)),
-    ({ within }) => within,
-  ).map((line) => line.map(numberOf));
-  // The number of items, or the index of one.
-  const totals = lists.flatMap(({ items: { length } }) => [
-    length,
-    Math.floor(random() * length),
-  ]);
+function totalsOf(field: Field, all: readonly (readonly Field[])[]): number[] {
+  const isNear = ([one]: readonly Field[]) => one!.within === field.within;
+  const terms = all
+    .find(isNear)!
+    .filter((other) => other !== field)
+    .map(numberOf);
+  const lines = isRepeated(field)
+    ? []
+    : all.filter((line) => !isNear(line)).map((line) => line.map(numberOf));
+  const totals: number[] = [];
   if (terms.length + lines.flat().length > 1) {
     if (terms.length > 1) totals.push(product(terms));
     // `price * quantity` on each line, or a single number.
@@ -465,11 +519,7 @@ function totalsOf(
     }
   }
   // In cents first, then as the floating point has it.
-  return [
-    ...new Set(
-      totals.flatMap((total) => [Math.round(total * 100) / 100, total]),
-    ),
-  ];
+  return totals.flatMap((total) => [Math.round(total * 100) / 100, total]);
 }
 
 /** Splits a total at random, in whole numbers when it is large enough. */
@@ -487,43 +537,61 @@ function split(total: number, count: number, random: () => number): number[] {
   return [...parts, left];
 }
 
-/** The value at some distance of another one, on the side of `sign`. */
-function moved(value: unknown, isFar: boolean, sign: number): unknown {
-  const time = sign * (isFar ? 400 * DAY : DAY / 24);
-  const units = sign * (isFar ? 1000 : 1);
+/** The value that many hours, days or units away, after what it counts in. */
+function moved(value: unknown, hours: number, units: number): unknown {
+  const time = (hours * DAY) / 24;
   if (value instanceof Date) return new Date(value.getTime() + time);
   if (typeof value === "number") return value + units;
   if (typeof value === "bigint") return value + BigInt(units);
   const from = typeof value === "string" ? readIso(value) : undefined;
-  return from && writeLike(value as string, from + time);
+  if (from === undefined) return undefined;
+  const text = value as string;
+  return writeLike(text, from + (text.length > 10 ? time : units * DAY));
 }
 
 /**
  * Ways to make a value from another one: a duration has a least length or a
  * largest one, and a confirmation has none.
  */
-const DERIVATIONS: readonly ((source: unknown) => unknown)[] = [
-  (source) => moved(source, false, 1),
-  (source) => moved(source, false, -1),
-  (source) => moved(source, true, 1),
-  (source) => moved(source, true, -1),
-  (source) => copyDates(source),
-];
+function derivations(random: () => number): ((source: unknown) => unknown)[] {
+  // From 1 to 8, the smaller the likelier.
+  const small = 8 ** random();
+  const units = random() < 0.5 ? 1 : Math.floor(small);
+  const large = 400 + Math.floor(random() * 100);
+  const distances = [
+    [Math.floor(small * 4) / 4, units],
+    [large * 24, large * 3],
+  ] as const;
+  return [
+    ...distances.flatMap(([hours, units]) =>
+      [1, -1].map(
+        (sign) => (source: unknown) =>
+          moved(source, sign * hours, sign * units),
+      ),
+    ),
+    (source) => copyDates(source),
+  ];
+}
 
 /** An end from its start, a confirmation, a reference to an item of a list. */
-function* derive({ fields, targets }: Links, { pick, write }: Tools): Edits {
-  const patterns = groupBy(fields, ({ pattern }) => pattern);
+function* derive(
+  { fields, targets }: Links,
+  { random, pick, write }: Tools,
+): Edits {
+  const patterns = groupBy(fields, ({ pattern }) => pattern).map((sources) => ({
+    sources,
+    near: new Map(sources.map((source) => [source.within, source])),
+  }));
   // Rather a single field than many.
   const groups = groupBy(targets, ({ pattern }) => pattern).sort(
     ([a], [b]) => Number(isRepeated(a!)) - Number(isRepeated(b!)),
   );
-  for (const derivation of DERIVATIONS) {
+  for (const derivation of derivations(random)) {
     for (const group of groups) {
-      for (const sources of patterns) {
+      for (const { sources, near } of patterns) {
         if (sources[0]!.pattern === group[0]!.pattern) continue;
         const isChanged = write(group, (field) => {
-          const near = sources.find(({ within }) => within === field.within);
-          const source = contentOf(near ?? pick(sources));
+          const source = contentOf(near.get(field.within) ?? pick(sources));
           const kind = kindOf(source);
           return kind !== EMPTY &&
             [EMPTY, kind].includes(kindOf(contentOf(field)))

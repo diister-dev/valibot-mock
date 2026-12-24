@@ -228,6 +228,7 @@ export function createLinks(
     lists: [...lists].map(([items, path]) => ({ items, path })),
     isFixed,
     followersOf: (field) => {
+      if (Array.isArray(field.holder)) return [];
       const parent = { holder: field.holder, path: field.within, pattern: "" };
       return namesIn(field.holder)
         .map((name) => fieldOf(parent, name))

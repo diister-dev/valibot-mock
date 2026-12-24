@@ -187,6 +187,47 @@ const SCHEMAS: Record<string, v.GenericSchema> = {
       posts.every(({ author }) => users.some((user) => user.id === author)),
     ),
   ),
+  "a booking": v.pipe(
+    v.object({
+      arrival: v.date(),
+      left: v.date(),
+      nights: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(30)),
+      perNight: amount(),
+      due: v.number(),
+    }),
+    v.check(({ arrival, left }) => left > arrival),
+    v.check(({ arrival, left, nights }) => {
+      const days = (left.getTime() - arrival.getTime()) / 86_400_000;
+      return Math.round(days) === nights;
+    }),
+    v.check((one) => Math.abs(one.due - one.nights * one.perNight) < 0.01),
+  ),
+  "a tournament": v.pipe(
+    v.object({
+      teams: v.pipe(
+        v.array(v.object({ id: v.string(), seed: id() })),
+        v.minLength(4),
+        v.maxLength(8),
+      ),
+      matches: v.array(v.object({ home: v.string(), away: v.string() })),
+      winner: v.string(),
+    }),
+    v.check(({ teams }) => isUnique(teams.map((team) => team.seed))),
+    v.check(({ teams, winner }) => teams.some(({ id }) => id === winner)),
+    v.check(({ teams, matches }) => {
+      const ids = teams.map((team) => team.id);
+      return matches.every(
+        ({ home, away }) =>
+          home !== away && ids.includes(home) && ids.includes(away),
+      );
+    }),
+  ),
+  "a single field out of ten": v.pipe(
+    v.object(
+      Object.fromEntries([..."abcdefghij"].map((name) => [name, optional()])),
+    ),
+    v.check((input) => Object.keys(input).length === 1),
+  ),
   "as many answers as questions": v.pipe(
     v.object({ questions: v.array(v.string()), answers: v.array(v.number()) }),
     v.check((input) => input.questions.length === input.answers.length),
@@ -418,6 +459,30 @@ test("reading a method of the value draws no field of that name", () => {
   }
 });
 
+test("a gap between two bounds varies", () => {
+  const hours = ({ start, end }: v.InferOutput<typeof span>) =>
+    (end.getTime() - start.getTime()) / 3_600_000;
+  const slot = v.pipe(
+    span,
+    v.check((input) => hours(input) >= 1 && hours(input) <= 12),
+  );
+  assert(new Set(draw(slot, 40).map(hours)).size > 10);
+});
+
+test("the lines of a long list are repaired at once", () => {
+  const line = v.object({ count: v.number(), price: v.number() });
+  const schema = v.pipe(
+    v.object({ lines: v.pipe(v.array(line), v.length(4000)), due: v.number() }),
+    v.check(
+      ({ lines, due }) =>
+        Math.abs(due - lines.reduce((a, b) => a + b.count * b.price, 0)) < 1,
+    ),
+  );
+  const start = performance.now();
+  draw(schema, 1);
+  assert(performance.now() - start < 1500);
+});
+
 test("a hopeless check costs little more than its attempts", () => {
   let calls = 0;
   const count = (schema: v.GenericSchema) => {
@@ -433,17 +498,17 @@ test("a hopeless check costs little more than its attempts", () => {
     from: v.date(),
     to: v.date(),
   });
-  // It reads nothing, which takes two calls to know: nothing is edited.
+  // It reads nothing, which takes ten calls to know: nothing is edited.
   const blind = v.check<any, string>(() => ++calls === 0, "refused");
-  assertEquals(count(v.pipe(row, blind)), 102);
+  assertEquals(count(v.pipe(row, blind)), 110);
   const reading = v.check<any, string>((value) => {
     calls++;
     return JSON.stringify(value) === "";
   }, "refused");
   // The edits, and as many calls to watch what the check reads.
-  assert(count(v.pipe(row, reading)) <= 410, `${calls} calls`);
+  assert(count(v.pipe(row, reading)) <= 1200, `${calls} calls`);
   const rows = v.pipe(v.array(row), v.minLength(8), reading);
-  assert(count(rows) <= 410, `${calls} calls`);
+  assert(count(rows) <= 1200, `${calls} calls`);
 });
 
 test("a repaired value holds nothing its schema does not declare", () => {
