@@ -400,6 +400,21 @@ testMatrix("closed and opaque types", {
   "unknown then string": [pipe(v.unknown(), v.string(), v.email()), 30],
   "unknown then number": [pipe(v.unknown(), v.number(), v.integer()), 30],
   "any with bounds": [pipe(v.any(), v.minValue(3), v.maxValue(4)), 30],
+  "unknown to a number": [
+    pipe(v.unknown(), v.toNumber(), v.integer(), v.minValue(1)),
+    30,
+  ],
+  "unknown through Number": [
+    pipe(v.unknown(), v.transform(Number), v.number(), v.minValue(10)),
+    30,
+  ],
+  "unknown to a date": [pipe(v.unknown(), v.toDate()), 30],
+  "unknown to a bigint": [pipe(v.unknown(), v.toBigint()), 30],
+  "unknown to a boolean": [pipe(v.unknown(), v.parseBoolean()), 6],
+  "unknown to an email": [
+    pipe(v.unknown(), v.transform(String), v.email()),
+    30,
+  ],
   function: [v.function(), 30],
   promise: [v.promise(), 30],
   Date: [v.instance(Date), 30],
@@ -545,6 +560,15 @@ test("the url of a site gets a path of its own", () => {
   const site = /^https:\/\/(?:www\.)?(?:youtube\.com|youtu\.be)\//;
   const urls = accepted("video", text(v.url(), v.regex(site)));
   assert(urls.size > 20, `${urls.size} urls`);
+});
+
+test("what follows a transform tells what to draw before it", () => {
+  const phone = text(
+    v.transform((value) => String(value).trim()),
+    v.regex(/^\+\d{8,12}$/),
+  );
+  const fit = drawMany(phone).filter((value) => v.is(phone, value));
+  assert(fit.length > DRAWS / 2, `${fit.length} fit`);
 });
 
 test("a date with a given end is a recent one", () => {

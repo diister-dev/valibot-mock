@@ -376,11 +376,20 @@ function wordWays(shape: Shape): Way<string>[] {
   return ways;
 }
 
+/** The type a validation is for, which its requirement often tells. */
+export function typeAsked({ type, requirement }: PipeItem): string {
+  if (/value$|multiple_of/.test(type)) {
+    return requirement instanceof Date ? "date" : typeof requirement;
+  }
+  return /integer|finite/.test(type) ? "number" : "string";
+}
+
 /** Types written as text that a conversion reads back. */
 const TARGETS: Readonly<Record<string, string>> = {
   to_number: "number",
   to_bigint: "bigint",
   to_date: "date",
+  to_string: "string",
   parse_json: "json",
   parse_boolean: "boolean",
 };
@@ -390,13 +399,16 @@ const TARGETS: Readonly<Record<string, string>> = {
  * nobody can read, a schema of another type still tells what it returns:
  * `pipe(string(), transform((s) => new Date(s)), date())`.
  */
-function targetOf(pipe: Pipe): { type: string; isGuessed: boolean } | null {
+export function targetOf(
+  pipe: Pipe,
+): { type: string; isGuessed: boolean } | null {
   const type = TARGETS[typeOf(pipe.change!)];
   if (type) return { type, isGuessed: false };
   if (!["transform", "raw_transform"].includes(pipe.change!.type)) return null;
   const next = pipe.rest.find(({ kind }) => kind !== "metadata");
-  return next?.kind === "schema" && Object.hasOwn(WRITERS, next.type)
-    ? { type: next.type, isGuessed: true }
+  const asked = next?.kind === "validation" ? typeAsked(next) : next?.type;
+  return asked !== undefined && Object.hasOwn(WRITERS, asked)
+    ? { type: asked, isGuessed: true }
     : null;
 }
 
@@ -405,6 +417,7 @@ const isoUpTo = (end: number) => (value: Date) =>
 
 /** How to write each type so that it is read back, the usual way first. */
 const WRITERS: Readonly<Record<string, readonly ((v: never) => string)[]>> = {
+  string: [String],
   number: [String],
   bigint: [String],
   date: [isoUpTo(24), isoUpTo(10), isoUpTo(16), isoUpTo(19)],

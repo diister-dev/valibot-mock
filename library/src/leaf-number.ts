@@ -159,7 +159,8 @@ export function hintsFor(
   type: string,
   text: readonly PipeItem[],
   isPadded = false,
-): readonly PipeItem[][] {
+): (readonly PipeItem[])[] {
+  if (type === "string") return [text];
   if (type === "date") return [[]];
   const { min, max } = readBounds(text, ["length"]);
   const natural = [atLeast(isPadded || min < 2 ? 0 : 10 ** (min - 1))];
@@ -184,7 +185,7 @@ function hintedInputs(
   { inputs, change, rest }: Pipe,
   from: string,
 ): (readonly PipeItem[])[] {
-  let hints: readonly PipeItem[][] = [[]];
+  let hints: (readonly PipeItem[])[] = [[]];
   const type = change && typeOf(change);
   if (type === "to_string") hints = hintsFor(from, rest);
   else if (type && ["to_number", "to_bigint", "to_date"].includes(type)) {
