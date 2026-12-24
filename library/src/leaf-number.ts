@@ -235,8 +235,14 @@ function numberWay(items: readonly PipeItem[]): Draw<number> | string {
       ? (random) => pickOne(random, values)
       : `no exact multiple of ${step} lies between ${low} and ${high}`;
   }
-  const first = Math.ceil(low / step);
-  const last = Math.floor(high / step);
+  let first = Math.ceil(low / step);
+  let last = Math.floor(high / step);
+  // Within the integers that doubles count exactly, unless all lie beyond.
+  const exact = Math.floor(Number.MAX_SAFE_INTEGER / Math.max(1, step));
+  if (first < exact && last > -exact) {
+    first = Math.max(first, -exact);
+    last = Math.min(last, exact);
+  }
   if (first > last) {
     const wanted = step === 1 ? "integer" : `multiple of ${step}`;
     return `no ${wanted} lies between ${low} and ${high}`;

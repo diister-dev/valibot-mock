@@ -305,6 +305,10 @@ testMatrix("numbers", {
     30,
   ],
   "widest range": [number(v.minValue(-1.7e308), v.maxValue(1.7e308)), 30],
+  "widest range of integers": [
+    number(v.integer(), v.minValue(-1.7e308), v.maxValue(1.7e308)),
+    30,
+  ],
   safeInteger: [number(v.safeInteger(), v.maxValue(1e300)), 30],
   "unsafe integers": [
     number(v.integer(), v.minValue(1e17), v.maxValue(1e20)),
