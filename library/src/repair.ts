@@ -7,6 +7,7 @@
  */
 import { DAY, readIso, writeLike } from "./dates.ts";
 import {
+  above,
   createLinks,
   EVERY,
   type Field,
@@ -261,6 +262,7 @@ function* edits(links: Links, tools: Tools, redraws: number): Edits {
   yield* drawAnew(links, tools, true, redraws);
   yield* fill(links, tools);
   yield* tellApart(links, tools);
+  yield* align(links, tools);
   yield* addUp(links, tools);
   yield* derive(links, tools);
   // The check may refuse whatever the names suggest.
@@ -362,6 +364,19 @@ function* tellApart(
     }
     if (isChanged) yield;
   }
+}
+
+/** As many values as labels: every array cut to the shortest one. */
+function* align({ lists, isFixed }: Links, { resize }: Tools): Edits {
+  // Those that hold others are not compared with them.
+  const leaves = lists.filter(
+    ({ path }) => !lists.some((other) => above(other.path).includes(path)),
+  );
+  const length = Math.min(...leaves.map(({ items }) => items.length));
+  const longer = leaves.filter(({ items }) => items.length > length);
+  if (longer.length === 0 || longer.some(({ path }) => isFixed(path))) return;
+  for (const list of longer) resize(list, list.items.slice(0, length));
+  yield;
 }
 
 const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);

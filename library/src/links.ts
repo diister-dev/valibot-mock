@@ -227,7 +227,7 @@ function namesIn(
 }
 
 /** The paths of what holds the node at `path`, the root as an empty one. */
-function above(path: string): string[] {
+export function above(path: string): string[] {
   const paths = path === "" ? [] : [""];
   for (let i = path.indexOf("."); i >= 0; i = path.indexOf(".", i + 1)) {
     paths.push(path.slice(0, i));

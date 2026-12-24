@@ -69,6 +69,20 @@ const SCHEMAS: Record<string, v.GenericSchema> = {
       });
     }),
   ),
+  "as many values as labels in every dataset": v.pipe(
+    v.object({
+      labels: v.pipe(v.array(v.string()), v.minLength(2)),
+      datasets: v.pipe(
+        v.array(
+          v.object({ data: v.pipe(v.array(v.number()), v.minLength(2)) }),
+        ),
+        v.minLength(3),
+      ),
+    }),
+    v.check(({ labels, datasets }) =>
+      datasets.every(({ data }) => data.length === labels.length),
+    ),
+  ),
   "several checks": v.pipe(
     v.object({
       ...account.entries,
