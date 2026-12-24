@@ -13,6 +13,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { relative } from "node:path";
 import { performance } from "node:perf_hooks";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -71,7 +72,8 @@ function main(args: string[]): void {
       samples.push(JSON.parse(stdout));
     }
   }
-  const label = Math.max(...entries.map((entry) => entry.length)) + 6;
+  const shown = (entry: string) => relative(process.cwd(), entry);
+  const label = Math.max(...entries.map((entry) => shown(entry).length)) + 6;
   const print = (name: string, cells: string[]) =>
     console.log(
       name.padEnd(label) + cells.map((cell) => cell.padStart(16)).join(""),
@@ -79,7 +81,7 @@ function main(args: string[]): void {
   print(`${rounds} rounds, ms`, STEPS);
   for (const { runtime, entry, samples } of runs) {
     print(
-      `${runtime.padEnd(5)}${entry}`,
+      `${runtime.padEnd(5)}${shown(entry)}`,
       STEPS.map((_, step) => {
         const times = samples.map((times) => times[step]!);
         times.sort((a, b) => a - b);
