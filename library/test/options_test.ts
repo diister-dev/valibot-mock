@@ -221,5 +221,5 @@ test("semantics: keys of the caller are normalized, undefined removes one", () =
 test("semantics: a name found on Object.prototype means nothing", () => {
   const schema = v.object({ constructor: v.string(), valueOf: v.string() });
   const value = createMockGenerator(schema).generate();
-  assert(/^[a-z0-9]*$/i.test(value.constructor));
+  assert(/^[a-z ]+$/.test(value.constructor), value.constructor);
 });

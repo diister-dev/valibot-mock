@@ -125,7 +125,9 @@ export function stringLeaf(
       ? { attempts: Math.max(ATTEMPTS, defaults.maxRegexAttempts), met: SIZES }
       : { attempts: defaults.maxRegexAttempts, pattern },
   );
-  return { ...leaf, kind: kindOf(pipe), accepts: pipe.accepts };
+  const { min, max } = readBounds(input, ["length"]);
+  const limits = { min, max, usual: defaults.defaultStringMaxLength };
+  return { ...leaf, kind: kindOf(pipe), accepts: pipe.accepts, limits };
 }
 
 /** What a string has to be, for a value found from the name of the field. */
@@ -261,6 +263,8 @@ function textWays(
     }
   } else if (!named) {
     ways.push(() => freeText(shape));
+    // Not drawn above: it is the only text that some conversions make false.
+    if (shape.min === 0) ways.push(() => () => "");
   }
   return ways;
 }
@@ -343,7 +347,9 @@ function freeText(shape: Shape): Draw<string> | string {
   if (min > max) return "no text has the length and the bytes asked for";
   if (min > LONGEST) return `strings of ${min} characters are not supported`;
   const high = Math.min(max, Math.max(min, shape.soft));
-  return (random) => characters(random, intBetween(random, min, high));
+  // An empty text is a poor example of one.
+  const low = Math.max(min, Math.min(1, high));
+  return (random) => characters(random, intBetween(random, low, high));
 }
 
 /** Texts of a given number of words. */
