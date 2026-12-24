@@ -5,9 +5,9 @@
  *
  * The parse of the array stays the judge: this only makes it likely to pass.
  */
-import type { PipeItem } from "./leaves.ts";
+import { type AnySchema, isAltering, type PipeItem } from "./schema.ts";
+import { isIdentity } from "./identity.ts";
 import { failure, type State } from "./state.ts";
-import { isAltering } from "./schema.ts";
 
 type Predicate = (item: unknown, index: number, array: unknown[]) => unknown;
 
@@ -27,9 +27,8 @@ export interface Contents {
  */
 export function readContents(
   items: readonly PipeItem[],
-  itemsAreKept: boolean,
+  itemSchema: AnySchema,
 ): Contents | null {
-  if (!itemsAreKept) return null;
   const accepts: Predicate[] = [];
   const requires: Predicate[] = [];
   const includes: unknown[] = [];
@@ -44,7 +43,7 @@ export function readContents(
     else if (type === "includes") includes.push(requirement);
   }
   const needsItem = requires.length + includes.length > 0;
-  return needsItem || accepts.length > 0
+  return (needsItem || accepts.length > 0) && isIdentity(itemSchema)
     ? { accepts, requires, includes, needsItem }
     : null;
 }

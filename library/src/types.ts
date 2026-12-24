@@ -83,6 +83,8 @@ export interface MockGeneratorOptions {
   /**
    * Longest array drawn, whatever larger maximum its schema allows. A larger
    * minimum of the schema wins. Nested recursive schemas get shorter ones.
+   * Sets, maps and records follow it when it is given, and hold 5 members at
+   * most when it is not.
    * @default 10
    */
   defaultArrayMaxLength?: number;

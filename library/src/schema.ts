@@ -4,7 +4,6 @@
  * taken to be immutable, and are never written to.
  */
 import type { FakeGenerators } from "./fake.ts";
-import type { PipeItem } from "./leaves.ts";
 import type { Compiler, Plan } from "./plan.ts";
 import type { Height } from "./recursion.ts";
 
@@ -13,6 +12,14 @@ import type { Height } from "./recursion.ts";
  * boundary with valibot's internals.
  */
 export type AnySchema = any;
+
+/** An action or a schema of a pipe, as valibot represents it. */
+export interface PipeItem {
+  kind: string;
+  type: string;
+  requirement?: unknown;
+  [key: string]: unknown;
+}
 
 export function isSchema(value: unknown): boolean {
   return (value as { kind?: unknown } | undefined)?.kind === "schema";
@@ -26,6 +33,8 @@ export interface Facts {
   /** By set of refused empty values. */
   heights?: Height[];
   target?: AnySchema;
+  /** Of a lazy schema: whether its values may hold others of its own. */
+  recursive?: boolean;
   /** The latest plans, one per compiler. */
   plans?: { compiler: Compiler; plan: Plan }[];
 }
@@ -67,14 +76,13 @@ export function layoutOf(schema: AnySchema): Layout {
 }
 
 function readLayout(schema: AnySchema): Layout {
-  const flat = flatten(schema);
-  const head = flat[0] as AnySchema;
+  const isNested = schema.pipe.some((item: AnySchema) => item.pipe);
+  const flat: readonly PipeItem[] = isNested ? flatten(schema) : schema.pipe;
+  const head = flat[0]!;
   const start = ACCEPTS_ALL.has(head.type) ? laterHead(flat) : 0;
-  return {
-    head: flat[start],
-    items: flat.filter((_, index) => index !== 0 && index !== start),
-    flat,
-  };
+  const items = flat.slice(1);
+  if (start > 0) items.splice(start - 1, 1);
+  return { head: flat[start], items, flat };
 }
 
 /** The schema as a `resolve` hook sees it: the constraints of nested pipes. */
@@ -137,6 +145,11 @@ export const TUPLES = new Set([
   "tuple_with_rest",
 ]);
 
+/** Other schemas whose values are objects of some sort. */
+export const COLLECTIONS = new Set(["array", "record", "map", "set"]);
+
+export const CHOICES = new Set(["union", "variant"]);
+
 /** Schemas an object accepts to find no value for. */
 const OMITTABLE = new Set(["optional", "nullish", "exact_optional"]);
 
@@ -158,24 +171,34 @@ export const NARROWING = new Set([
   "non_nullish",
 ]);
 
-const CONTAINERS = new Set([
-  ...OBJECTS,
-  ...TUPLES,
-  ...WIDENING,
-  ...NARROWING,
-  "array",
-  "record",
-  "map",
-  "set",
-  "union",
-  "variant",
-  "intersect",
-  "lazy",
+/** Types whose values depend on nothing but their pipe. */
+export const PLAIN = new Set(["string", "number", "bigint", "boolean", "date"]);
+
+/** Listed one by one: nothing can be told of a type that is not valibot's. */
+const SCALARS = new Set([
+  ...PLAIN,
+  "any",
+  "blob",
+  "custom",
+  "enum",
+  "file",
+  "function",
+  "instance",
+  "literal",
+  "nan",
+  "never",
+  "null",
+  "picklist",
+  "promise",
+  "symbol",
+  "undefined",
+  "unknown",
+  "void",
 ]);
 
-/** Whether the schema holds no other one. */
+/** Whether the schema is known to hold no other one, and to alter nothing. */
 export function isScalar(schema: AnySchema): boolean {
-  return !CONTAINERS.has(schema.type);
+  return SCALARS.has(schema.type);
 }
 
 /** The keys valibot reads from `entries`, inherited ones included. */
@@ -210,17 +233,66 @@ export function safeTarget(schema: AnySchema): AnySchema | undefined {
   }
 }
 
+/** The schemas that a schema draws from, those further down its pipe aside. */
+export function childrenOf(schema: AnySchema): AnySchema[] {
+  const { head } = layoutOf(schema);
+  const { type } = head;
+  const children: AnySchema[] = [];
+  if (OBJECTS.has(type)) {
+    for (const name of entryNames(head)) children.push(head.entries[name]);
+    children.push(head.rest);
+  } else if (TUPLES.has(type)) children.push(...head.items, head.rest);
+  else if (CHOICES.has(type) || type === "intersect") {
+    children.push(...head.options);
+  } else if (type === "lazy") children.push(safeTarget(head));
+  else children.push(head.wrapped, head.item, head.key, head.value);
+  return children.filter(isSchema);
+}
+
+/** Lazy schemas looked behind before an answer is taken for granted. */
+const MAX_LAZY = 30;
+
+/**
+ * Whether `found` holds for a schema below `schema`. Yes as well when there
+ * are too many to look at: a getter that builds a new schema on every call
+ * has no end.
+ */
+export function reaches(
+  schema: AnySchema,
+  found: (child: AnySchema) => boolean,
+): boolean {
+  let lazy = 0;
+  const seen = new Set<AnySchema>([schema]);
+  // A set yields what is added to it while it is read.
+  for (const current of seen) {
+    for (const child of childrenOf(current)) {
+      if (found(child)) return true;
+      if (child.pipe || !isScalar(child)) seen.add(child);
+    }
+    if (layoutOf(current).head.type === "lazy" && ++lazy > MAX_LAZY) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether a pipe holds no check: what its head accepts passes it. */
+export function isUnchecked(items: readonly PipeItem[]): boolean {
+  return items.every((item) => isInert(item) || isAltering(item));
+}
+
 /** Whether a pipe holds nothing but descriptions. */
-export function isBare(schema: AnySchema): boolean {
+function isBare(schema: AnySchema): boolean {
   return layoutOf(schema).items.every(isInert);
 }
 
 /**
  * Every value a schema accepts, or null when it does not list them. Pipes are
- * not read: one that refuses some of the values has no list.
+ * not read: one that refuses some of the values has no list. Neither has a
+ * fallback, which accepts anything.
  */
 export function domainOf(schema: AnySchema): readonly unknown[] | null {
-  if (!isBare(schema)) return null;
+  if (schema.fallback !== undefined || !isBare(schema)) return null;
   const { head } = layoutOf(schema);
   switch (head.type) {
     case "literal":

@@ -13,9 +13,10 @@ import {
   compileSet,
   compileTuple,
 } from "./containers.ts";
+import type { MockGenerationError } from "./errors.ts";
 import { compileIntersect } from "./intersect.ts";
 import { roleOf } from "./leaf-pipe.ts";
-import { compileLeaf, type PipeItem } from "./leaves.ts";
+import { compileLeaf } from "./leaves.ts";
 import {
   assertUsable,
   type Compile,
@@ -26,13 +27,19 @@ import {
   type Plan,
   run,
 } from "./plan.ts";
-import { type AnySchema, factsOf, isInert, layoutOf } from "./schema.ts";
+import {
+  type AnySchema,
+  factsOf,
+  isInert,
+  layoutOf,
+  type PipeItem,
+  PLAIN,
+} from "./schema.ts";
 import {
   createMemory,
   createState,
   defect,
   failure,
-  located,
   type State,
 } from "./state.ts";
 
@@ -62,9 +69,6 @@ const COMPILERS = new Map<string, Compile>([
   ["non_nullable", compileNarrowing],
   ["non_nullish", compileNarrowing],
 ]);
-
-/** Types whose values depend on nothing but their pipe. */
-const PLAIN = new Set(["string", "number", "bigint", "boolean", "date"]);
 
 /** A schema without children, or one of a type nobody here knows. */
 const compileScalar: Compile = (head, items, { defaults, bare }) => {
@@ -130,7 +134,7 @@ function createScalar(
       try {
         return leaf.draw(state.faker, state.path, semantic);
       } catch (error) {
-        const failed = located(error, state, type);
+        const failed = error as MockGenerationError;
         // Something broke: that is not the same as having no value.
         throw failed.cause === undefined ? failed : defect(failed);
       }
@@ -144,6 +148,11 @@ const MAX_PLANS = 4;
 function createCompiler(sizes: Omit<Defaults, "compileNested">): Compiler {
   const plan = (schema: AnySchema, state: State): Plan => {
     assertUsable(schema, state);
+    // Most schemas are bare scalars, whose plan costs less than a record in a
+    // weak map: the schema that holds them keeps it.
+    if (!schema.pipe && PLAIN.has(schema.type)) {
+      return createPlan(schema, compileScalar, compiler);
+    }
     const plans = (factsOf(schema).plans ??= []);
     const known = plans.find((entry) => entry.compiler === compiler);
     if (known !== undefined) return known.plan;
@@ -169,10 +178,6 @@ function createCompiler(sizes: Omit<Defaults, "compileNested">): Compiler {
     },
     bare: new Map(),
     plan,
-    child: (schema) => {
-      let known: Plan | undefined;
-      return (state) => (known ??= plan(schema, state));
-    },
   };
   return compiler;
 }
@@ -192,7 +197,7 @@ const compilers = new Map<string, Compiler>();
 const MAX_COMPILERS = 16;
 
 export function compilerFor(sizes: Omit<Defaults, "compileNested">): Compiler {
-  const key = `${sizes.defaultStringMaxLength}/${sizes.defaultArrayMaxLength}/${sizes.maxRegexAttempts}`;
+  const key = Object.values(sizes).join("/");
   let compiler = compilers.get(key);
   if (compiler === undefined) {
     compiler = createCompiler(sizes);

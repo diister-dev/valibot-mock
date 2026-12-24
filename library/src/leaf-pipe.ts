@@ -4,14 +4,7 @@
  */
 import type { Faker } from "@faker-js/faker";
 import type { Random } from "./random.ts";
-
-/** An action or schema of a pipe, as valibot represents it. */
-export interface PipeItem {
-  kind: string;
-  type: string;
-  requirement?: unknown;
-  [key: string]: unknown;
-}
+import type { PipeItem } from "./schema.ts";
 
 /** A schema node, read for the fields its type defines. */
 export interface LeafSchema {
@@ -26,12 +19,9 @@ export interface LeafDefaults {
   maxRegexAttempts: number;
   /**
    * How to draw an input of a schema that is not a scalar, for a scalar that
-   * is parsed into one: `pipe(string(), parseJson(), object({…}))`. Without
-   * it such a schema gets an empty object or array.
+   * is parsed into one: `pipe(string(), parseJson(), object({…}))`.
    */
-  compileNested?(
-    schema: LeafSchema,
-  ): ((faker: Faker, path: string) => unknown) | null;
+  compileNested(schema: LeafSchema): (faker: Faker, path: string) => unknown;
 }
 
 /** Draws one value; `null` when this draw missed the constraints. */
@@ -42,7 +32,7 @@ export interface Leaf<T = unknown> {
   draw: Draw<T>;
   /** Every item of the pipe is accounted for in what `draw` returns. */
   proven: boolean;
-  /** No value exists: why. */
+  /** Nothing can be drawn: why. */
   impossible?: string;
   /** Few of the values drawn while compiling met the constraints. */
   doubtful?: boolean;
@@ -64,6 +54,11 @@ export interface Tier<T> {
   attempts?: number;
   /** Needs a real faker, so it cannot be rehearsed when compiling. */
   live?: boolean;
+  /**
+   * The constraints are known to have values and most draws to be one: the ways
+   * that follow are only prepared once every attempt at this one has missed.
+   */
+  sufficient?: boolean;
 }
 
 /** Prepares a way to draw, or tells why there is none. */
@@ -314,8 +309,30 @@ export interface Bounds {
   min: number;
   /** `Infinity`: none. */
   max: number;
-  not: number[];
+  /** Values in between that are ruled out. */
+  not: readonly number[];
 }
+
+/** What each counting action says of its noun: the bounds it sets. */
+const COUNTS = new Map<string, { noun: string; sets: string }>();
+for (const noun of [
+  "length",
+  "bytes",
+  "graphemes",
+  "words",
+  "size",
+  "entries",
+]) {
+  COUNTS.set(noun, { noun, sets: "min max" });
+  for (const sets of ["min", "max", "not"]) {
+    COUNTS.set(`${sets}_${noun}`, { noun, sets });
+  }
+}
+COUNTS.set("non_empty", { noun: "length", sets: "min" });
+COUNTS.set("empty", { noun: "length", sets: "max" });
+
+/** The count set by the actions that have no requirement. */
+const IMPLIED: Readonly<Record<string, number>> = { non_empty: 1, empty: 0 };
 
 /**
  * The bounds that `length`, `min_length`, `max_length`, `not_length` and the
@@ -328,27 +345,20 @@ export function readBounds(
   let min = 0;
   let max = Infinity;
   const not: number[] = [];
-  const lengths = nouns.includes("length");
-  const atLeast = (value: number) => {
-    if (value > min) min = Math.ceil(value);
-  };
-  const atMost = (value: number) => {
-    if (value < max) max = Math.floor(value);
-  };
-  for (const { kind, type, requirement } of items) {
-    if (kind !== "validation") continue;
-    const value = Number(requirement);
-    if (type === "non_empty" && lengths) atLeast(1);
-    else if (type === "empty" && lengths) atMost(0);
-    for (const noun of nouns) {
-      if (type === noun) {
-        atLeast(value);
-        atMost(value);
-      } else if (type === `min_${noun}`) atLeast(value);
-      else if (type === `max_${noun}`) atMost(value);
-      else if (type === `not_${noun}`) not.push(value);
+  for (const { type, requirement } of items) {
+    const count = COUNTS.get(type);
+    if (count === undefined || !nouns.includes(count.noun)) continue;
+    const { sets } = count;
+    const value = IMPLIED[type] ?? Number(requirement);
+    if (sets === "not") {
+      // Nothing has an infinite size: ruling it out says nothing.
+      if (Number.isFinite(value)) not.push(value);
+      continue;
     }
+    if (sets !== "max" && value > min) min = Math.ceil(value);
+    if (sets !== "min" && value < max) max = Math.floor(value);
   }
+  if (not.length === 0) return { min, max, not };
   while (not.includes(min) && min <= max) min++;
   while (not.includes(max) && min <= max) max--;
   return { min, max, not: not.filter((value) => value > min && value < max) };
@@ -395,14 +405,16 @@ export function impossible(reason: string, pattern?: string): Leaf<never> {
 }
 
 /** Values of a closed list, those the pipe refuses left out. */
-export function oneOf<T>(values: readonly T[], pipe: Pipe): Leaf<T> {
+export function oneOf<T>(
+  values: readonly T[],
+  pipe: Pipe,
+  none = "it has no option",
+): Leaf<T> {
   const accepted = values.filter(pipe.accepts);
   const { length } = accepted;
   if (length === 0) {
     return impossible(
-      values.length === 0
-        ? "it has no option"
-        : "no allowed value satisfies the pipe",
+      values.length === 0 ? none : "no allowed value satisfies the pipe",
     );
   }
   const only = accepted[0]!;
@@ -467,16 +479,30 @@ export function drawFrom<T>(
   const { accepts, known: proven } = pipe;
   const rehearsed: { tier: Tier<T>; hits: number }[] = [];
   let reason: string | undefined;
-  for (const way of ways) {
-    const tier = way();
+  for (let i = 0; i < ways.length; i++) {
+    const tier = ways[i]!();
     if (typeof tier === "string") {
-      reason ??= tier;
+      // The ways go from the narrowest to the most general one.
+      reason = tier;
       continue;
     }
     const sure = tier.certain && !tier.misses;
     if (sure && rehearsed.length === 0) return { proven, draw: tier.draw };
     const hits = tier.live || sure ? ENOUGH : rehearse(tier.draw, accepts);
     rehearsed.push({ tier, hits });
+    if (tier.sufficient) {
+      const others = ways.slice(i + 1);
+      let rest: Leaf<T> | undefined;
+      const draw: Draw<T> = (random, faker, path) => {
+        rest ??= drawFrom(others, pipe, attempts, subject, pattern);
+        return rest.draw(random, faker, path);
+      };
+      rehearsed.push({
+        tier: { draw, certain: true, attempts: 1 },
+        hits: ENOUGH,
+      });
+      break;
+    }
     if (!tier.live && hits === ENOUGH) break;
   }
   if (rehearsed.length === 0) {

@@ -1,15 +1,13 @@
 /** Schemas that hold others: objects, tuples, arrays, records, maps, sets. */
 import { fillContents, readContents } from "./contents.ts";
 import { isIdentity } from "./identity.ts";
-import { collectionBounds, type PipeItem } from "./leaves.ts";
+import { collectionBounds } from "./leaves.ts";
 import {
   attempt,
   type Compile,
   type Compiler,
   FAILED,
-  isHopeless,
   type Plan,
-  recover,
   run,
 } from "./plan.ts";
 import { heightOf } from "./recursion.ts";
@@ -21,12 +19,21 @@ import {
   isInert,
   isOmittable,
   isScalar,
+  layoutOf,
+  type PipeItem,
 } from "./schema.ts";
 import { normalizeSemanticKey } from "./semantics.ts";
-import { ABSENT, failure, isTight, MAY_OMIT, type State } from "./state.ts";
+import {
+  ABSENT,
+  failure,
+  isPassedOver,
+  isTight,
+  MAY_OMIT,
+  recover,
+  type State,
+  succeed,
+} from "./state.ts";
 
-/** Sizes drawn when the schema sets none, for collections without option. */
-const FREE_SIZE = 5;
 /** Entries or items drawn for the rest of an object or a tuple. */
 const FREE_REST = 3;
 
@@ -59,7 +66,9 @@ interface Entry {
   /** Semantic key its value is drawn under. */
   key: string;
   mode: number;
-  plan: (state: State) => Plan;
+  schema: AnySchema;
+  /** Made on first use. */
+  plan: Plan | undefined;
 }
 
 /** Defines an own property whatever its name: `__proto__` is a setter. */
@@ -77,19 +86,18 @@ function assign(target: object, name: string, value: unknown): void {
 }
 
 export const compileObject: Compile = (head, items, compiler) => {
-  const entries = entryNames(head).map(
-    (name): Entry => ({
+  const entries = entryNames(head).map((name): Entry => {
+    const schema = head.entries[name];
+    return {
       name,
       key: normalizeSemanticKey(name),
       // An object sees `constructor` in any object: leaving that key out
       // hands Object.prototype's to its schema.
-      mode:
-        isOmittable(head.entries[name]) && !(name in Object.prototype)
-          ? MAY_OMIT
-          : 0,
-      plan: compiler.child(head.entries[name]),
-    }),
-  );
+      mode: isOmittable(schema) && !(name in Object.prototype) ? MAY_OMIT : 0,
+      schema,
+      plan: undefined,
+    };
+  });
   const drawRest =
     head.type === "object_with_rest" ? compileRest(head, compiler) : null;
   return {
@@ -101,7 +109,8 @@ export const compileObject: Compile = (head, items, compiler) => {
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i]!;
         state.path = prefix + entry.name;
-        const value = run(entry.plan(state), state, entry.key, entry.mode);
+        const plan = (entry.plan ??= compiler.plan(entry.schema, state));
+        const value = run(plan, state, entry.key, entry.mode);
         if (value !== ABSENT) assign(result, entry.name, value);
       }
       if (drawRest !== null) drawRest(result, state, key, prefix);
@@ -112,9 +121,9 @@ export const compileObject: Compile = (head, items, compiler) => {
 };
 
 function compileRest(head: AnySchema, compiler: Compiler) {
-  const rest = compiler.child(head.rest);
   const max = Math.min(FREE_REST, compiler.defaults.defaultArrayMaxLength);
   const size = compileSize({ min: 0, max }, [head.rest]);
+  let rest: Plan | undefined;
   return (
     result: Record<string, unknown>,
     state: State,
@@ -125,9 +134,9 @@ function compileRest(head: AnySchema, compiler: Compiler) {
       const name = state.faker.lorem.word();
       if (name in head.entries || name in result || isDropped(name)) continue;
       state.path = prefix + name;
-      const plan = rest(state);
-      if (isHopeless(plan, state)) return;
-      const value = attempt(plan, state, key, 0);
+      rest ??= compiler.plan(head.rest, state);
+      if (isPassedOver(state, rest)) return;
+      const value = attempt(rest, state, key, 0);
       if (value === FAILED) return;
       result[name] = value;
     }
@@ -144,7 +153,9 @@ function compileSize(
   { min, max }: Bounds,
   children: AnySchema[],
 ): (state: State) => number {
-  const nested = children.some((child) => !child || !isScalar(child));
+  const nested = children.some(
+    (child) => !child || !isScalar(layoutOf(child).head),
+  );
   let recursive: boolean | undefined;
   return (state) => {
     let limit = max;
@@ -171,17 +182,6 @@ function assertPossible({ min, max }: Bounds, state: State, type: string) {
   }
 }
 
-/** Transformations of an array that keep its length. */
-const KEEP_LENGTH = new Set(["map_items", "sort_items"]);
-
-/** The items of a pipe that constrain the size of what the head accepts. */
-function sizing(items: readonly PipeItem[]): readonly PipeItem[] {
-  const end = items.findIndex(
-    (item) => isAltering(item) && !KEEP_LENGTH.has(item.type),
-  );
-  return end < 0 ? items : items.slice(0, end);
-}
-
 const LENGTHS = new Set([
   "length",
   "min_length",
@@ -191,18 +191,16 @@ const LENGTHS = new Set([
 ]);
 
 export const compileArray: Compile = (head, items, compiler) => {
-  const item = compiler.child(head.item);
-  const contents = readContents(items, isIdentity(head.item));
-  const bounds = collectionBounds(
-    sizing(items),
-    compiler.defaults.defaultArrayMaxLength,
-  );
+  const contents = readContents(items, head.item);
+  const { defaultArrayMaxLength } = compiler.defaults;
+  const bounds = collectionBounds(items, defaultArrayMaxLength);
   if (contents?.needsItem) {
     bounds.min = Math.max(bounds.min, 1);
     bounds.max = Math.max(bounds.max, bounds.min);
   }
   const { min } = bounds;
   const size = compileSize(bounds, [head.item]);
+  let item: Plan | undefined;
   return {
     proven: isProven(items, LENGTHS) && min <= bounds.max,
     draw: (state, key) => {
@@ -212,8 +210,8 @@ export const compileArray: Compile = (head, items, compiler) => {
       if (length === 0) return result;
       const { path, depth, nesting } = state;
       const prefix = below(path);
-      const plan = item(state);
-      if (min === 0 && isHopeless(plan, state)) return result;
+      const plan = (item ??= compiler.plan(head.item, state));
+      if (min === 0 && isPassedOver(state, plan)) return result;
       try {
         if (contents !== null) {
           fillContents(contents, result, length, state, (index) => {
@@ -229,8 +227,9 @@ export const compileArray: Compile = (head, items, compiler) => {
       } catch (error) {
         // The items drawn so far do when there are enough of them.
         if (result.length < min) throw error;
-        recover(error, state, plan, path, depth, nesting);
+        recover(error, state, plan, { path, depth, nesting });
       }
+      if (result.length > 0) succeed(state, plan);
       state.path = path;
       return result;
     },
@@ -238,17 +237,17 @@ export const compileArray: Compile = (head, items, compiler) => {
 };
 
 export const compileTuple: Compile = (head, items, compiler) => {
-  const plans = (head.items as AnySchema[]).map(compiler.child);
+  const count: number = head.items.length;
   const hasRest = head.type === "tuple_with_rest";
-  const rest = hasRest ? compiler.child(head.rest) : null;
-  const count = plans.length;
   const free = Math.min(FREE_REST, compiler.defaults.defaultArrayMaxLength);
-  const bounds = collectionBounds(sizing(items), count + free);
+  const bounds = collectionBounds(items, count + free);
   const restBounds = {
     min: Math.max(0, bounds.min - count),
     max: Math.max(0, bounds.max - count),
   };
-  const size = hasRest ? compileSize(restBounds, [head.rest]) : () => 0;
+  const size = compileSize(restBounds, hasRest ? [head.rest] : []);
+  const plans: Plan[] = [];
+  let rest: Plan | undefined;
   return {
     // The length of a tuple without rest is the schema's: a pipe that
     // refuses it is left to the parse.
@@ -259,14 +258,16 @@ export const compileTuple: Compile = (head, items, compiler) => {
       const result: unknown[] = [];
       for (let i = 0; i < count; i++) {
         state.path = prefix + i;
-        result.push(run(plans[i]!(state), state, key, 0));
+        const plan = (plans[i] ??= compiler.plan(head.items[i], state));
+        result.push(run(plan, state, key, 0));
       }
-      if (rest !== null) {
+      if (hasRest) {
+        rest ??= compiler.plan(head.rest, state);
         const length = count + size(state);
         for (let i = count; i < length; i++) {
           state.path = prefix + i;
           const optional = i - count >= restBounds.min;
-          const value = (optional ? attempt : run)(rest(state), state, key, 0);
+          const value = (optional ? attempt : run)(rest, state, key, 0);
           if (value === FAILED) break;
           result.push(value);
         }
@@ -339,16 +340,11 @@ function compileCollection<T>(
   items: readonly PipeItem[],
   compiler: Compiler,
 ) {
-  const { type, member, sizes, create, count, has, add, segment } = collection;
-  const memberPlan = compiler.child(member);
-  const valuePlan =
-    collection.value === null ? null : compiler.child(collection.value);
-  const children = valuePlan === null ? [member] : [member, collection.value];
-  const { defaultArrayMaxLength } = compiler.defaults;
-  const bounds = collectionBounds(
-    sizing(items),
-    Math.min(FREE_SIZE, defaultArrayMaxLength),
-  );
+  const { type, member, value, sizes, create, count, has, add, segment } =
+    collection;
+  const children = value === null ? [member] : [member, value];
+  const { defaultCollectionMaxSize } = compiler.defaults;
+  const bounds = collectionBounds(items, defaultCollectionMaxSize);
   const domain = domainOf(member)?.filter((one) => !has(create(), one)) ?? null;
   const smallest = Math.min(
     Math.max(bounds.min, collection.freeMin),
@@ -356,6 +352,8 @@ function compileCollection<T>(
   );
   const drawSize = compileSize({ min: bounds.min, max: bounds.max }, children);
   const sized = items.some((item) => sizes.has(item.type));
+  let memberPlan: Plan | undefined;
+  let valuePlan: Plan | undefined;
   return {
     // Members that a transformation makes equal are lost when parsing.
     proven:
@@ -370,12 +368,13 @@ function compileCollection<T>(
       if (size === 0) return target;
       const { path, depth, nesting } = state;
       const prefix = below(path);
-      const members = memberPlan(state);
-      const values = valuePlan === null ? null : valuePlan(state);
+      const members = (memberPlan ??= compiler.plan(member, state));
+      const values =
+        value === null ? null : (valuePlan ??= compiler.plan(value, state));
       if (
         bounds.min === 0 &&
-        (isHopeless(members, state) ||
-          (values !== null && isHopeless(values, state)))
+        (isPassedOver(state, members) ||
+          (values !== null && isPassedOver(state, values)))
       ) {
         return target;
       }
@@ -395,18 +394,22 @@ function compileCollection<T>(
             return run(members, state, key, 0);
           },
           (one) => {
-            let value: unknown;
+            let drawn: unknown;
             if (values !== null) {
               current = values;
               state.path = prefix + segment(target, one);
-              value = run(values, state, key, 0);
+              drawn = run(values, state, key, 0);
             }
-            add(target, one, value);
+            add(target, one, drawn);
           },
         );
       } catch (error) {
         if (count(target) < bounds.min) throw error;
-        recover(error, state, current, path, depth, nesting);
+        recover(error, state, current, { path, depth, nesting });
+      }
+      if (count(target) > 0) {
+        succeed(state, members);
+        if (values !== null) succeed(state, values);
       }
       state.path = path;
       if (count(target) < bounds.min) {

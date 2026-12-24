@@ -9,11 +9,11 @@ import {
   LeafFailure,
   type LeafSchema,
   type Pipe,
-  type PipeItem,
   readBounds,
 } from "./leaf-pipe.ts";
-import { referenceTime, YEAR } from "./leaf-number.ts";
+import { latestInstant, YEAR } from "./leaf-number.ts";
 import { characters, intBetween, pickOne, type Random } from "./random.ts";
+import { isAltering, type PipeItem } from "./schema.ts";
 
 const PROSE =
   "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod " +
@@ -89,7 +89,7 @@ export function blobLeaf(pipe: Pipe, isFile: boolean): Leaf<Blob> {
     const content = prose(random, intBetween(random, low, max));
     if (!isFile) return withType(new Blob([content], { type }), type);
     const name = faker.system.commonFileName(extensionOf(type));
-    const lastModified = referenceTime(faker) - Math.floor(random() * YEAR);
+    const lastModified = latestInstant(faker) - Math.floor(random() * YEAR);
     return withType(new File([content], name, { type, lastModified }), type);
   };
   const covered = [
@@ -131,31 +131,12 @@ type Build = (random: Random, faker: Faker, size: number) => unknown;
 const word = (random: Random) =>
   characters(random, 8, "abcdefghijklmnopqrstuvwxyz");
 
-/** How to build the usual classes, whose bare construction says little. */
+/** Classes that need an argument, or tell little without one. */
 const BUILDERS = new Map<unknown, Build>([
-  [Object, (random) => ({ [word(random)]: word(random) })],
-  [
-    Array,
-    (random, _, size) => Array.from({ length: size }, () => word(random)),
-  ],
-  [
-    Map,
-    (random, _, size) =>
-      new Map(distinct(random, size).map((key, i) => [key, i])),
-  ],
-  [Set, (random, _, size) => new Set(distinct(random, size))],
-  [RegExp, (random) => new RegExp(word(random))],
   [URL, (_, faker) => new URL(faker.internet.url())],
-  [URLSearchParams, (random) => new URLSearchParams({ q: word(random) })],
   [Promise, () => Promise.resolve()],
-  [Function, () => () => undefined],
-  [ArrayBuffer, (_, __, size) => new ArrayBuffer(size)],
   [DataView, (_, __, size) => new DataView(new ArrayBuffer(size))],
 ]);
-
-/** Words that differ, however many are asked for. */
-const distinct = (random: Random, size: number) =>
-  Array.from({ length: size }, (_, i) => `${word(random)}${i}`);
 
 /** Classes built from a size, or from a message, as are those they extend. */
 const TypedArray = Object.getPrototypeOf(Uint8Array) as Class;
@@ -216,16 +197,16 @@ export function instanceLeaf(schema: LeafSchema, pipe: Pipe): Leaf {
     : drawFrom([() => ({ draw, live: true })], pipe, 20, `instance of ${name}`);
 }
 
-const COLLECTION_NOUNS = ["length", "size", "entries"];
+/** Transformations of an array that keep its length. */
+const KEEP_LENGTH = new Set(["map_items", "sort_items"]);
 
-/** Transformations of a collection that keep its number of items. */
-const SAME_SIZE = new Set(["readonly", "brand", "flavor", "sort_items"]);
+const COLLECTION_NOUNS = ["length", "size", "entries"];
 
 /**
  * Bounds of a collection (array length, set or map size, record entries), all
- * actions folded. `defaultMax` caps free growth only: a larger minimum extends
- * it, a larger maximum does not. When the actions contradict each other `max`
- * is less than `min`.
+ * the actions that constrain what its schema accepts folded. `defaultMax` caps
+ * free growth only: a larger minimum extends it, a larger maximum does not.
+ * When the actions contradict each other `max` is less than `min`.
  */
 export function collectionBounds(
   pipe: readonly PipeItem[],
@@ -234,9 +215,8 @@ export function collectionBounds(
 ): { min: number; max: number } {
   // What follows another transformation constrains its result.
   const end = pipe.findIndex(
-    ({ kind, type }) => kind === "transformation" && !SAME_SIZE.has(type),
+    (item) => isAltering(item) && !KEEP_LENGTH.has(item.type),
   );
-  const items = end < 0 ? pipe : pipe.slice(0, end);
-  const { min, max } = readBounds(items, nouns);
+  const { min, max } = readBounds(end < 0 ? pipe : pipe.slice(0, end), nouns);
   return { min, max: Math.min(max, Math.max(min, defaultMax)) };
 }

@@ -231,3 +231,25 @@ test("resolve — a branch that fails at one path is still tried at another", ()
   assert(docs.every((doc) => doc.slice(0, 7).every((x) => x === undefined)));
   assert(docs.some((doc) => doc[7] === "CODE"));
 });
+
+test("resolve — sees an intersection whole, then the fields of all its options", () => {
+  const seen: string[] = [];
+  const schema = v.intersect([
+    v.object({ a: v.string() }),
+    v.object({ b: v.number() }),
+  ]);
+  const value = createMockGenerator(v.object({ both: schema }), {
+    resolve: ({ path, schema }) => {
+      if (path.startsWith("both")) seen.push(`${path}:${(schema as any).type}`);
+      return path === "both.b" ? 7 : SKIP;
+    },
+  }).generate();
+  assertEquals(value.both.b, 7);
+  // Not each option in turn: they are combined into one object.
+  assertEquals(seen, [
+    "both:intersect",
+    "both:object",
+    "both.a:string",
+    "both.b:number",
+  ]);
+});

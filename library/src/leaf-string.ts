@@ -11,7 +11,6 @@ import {
   listed,
   oneOf,
   type Pipe,
-  type PipeItem,
   planInput,
   readBounds,
   type Tier,
@@ -25,6 +24,7 @@ import {
   FORMATS,
   isChecksummed,
   isChronological,
+  type Parts,
   readOrder,
 } from "./leaf-formats.ts";
 import { planString } from "./pattern-string.ts";
@@ -35,6 +35,7 @@ import {
   pickOne,
   type Random,
 } from "./random.ts";
+import type { PipeItem } from "./schema.ts";
 
 /** Compiles the schema a string is converted into, given what follows it. */
 export type CompileTarget = (
@@ -61,7 +62,6 @@ interface Shape {
   formats: string[];
   /** The characters free text is made of. */
   alphabet: string;
-  capitalized: boolean;
 }
 
 /** What plain text of an allowed length, prefix and alphabet guarantees. */
@@ -84,7 +84,8 @@ const LENGTHS = new Set(
   ).split(" "),
 );
 
-const REALISTIC_ATTEMPTS = 3;
+/** Draws of realistic values before making one up. */
+const REALISTIC_ATTEMPTS = 20;
 /** Draws of a string no pattern describes, which cost next to nothing. */
 const ATTEMPTS = 400;
 
@@ -130,17 +131,13 @@ function readShape(items: readonly PipeItem[], soft: number): Shape | string {
     patterns: [],
     formats: [],
     alphabet: ALPHANUMERICS,
-    capitalized: false,
   };
   let { alphabet } = shape;
   const literals: [type: string, text: string][] = [];
   for (const { kind, type, requirement } of items) {
     if (kind === "transformation") {
       if (type === "to_upper_case") alphabet = keep(alphabet, /[A-Z\d]/);
-      else if (type === "to_pascal_case") {
-        alphabet = keep(alphabet, /[a-z\d]/);
-        shape.capitalized = true;
-      } else if (/^to_\w+_case$/.test(type)) {
+      else if (/^to_\w+_case$/.test(type)) {
         alphabet = keep(alphabet, /[a-z\d]/);
       }
       continue;
@@ -187,19 +184,8 @@ function readShape(items: readonly PipeItem[], soft: number): Shape | string {
     contradiction(shape.bytes, "byte count") ??
     contradiction(shape.graphemes, "grapheme count") ??
     contradiction(shape.words, "word count") ??
-    orderConflict(items) ??
     shape
   );
-}
-
-function orderConflict(items: readonly PipeItem[]): string | undefined {
-  const bounds = (types: RegExp) =>
-    edgesOf(items.filter(({ type }) => types.test(type))).sort();
-  const min = bounds(/^(?:min|gt)_/).pop();
-  const max = bounds(/^(?:max|lt)_/)[0];
-  return min !== undefined && max !== undefined && min > max
-    ? `the minimum ${quote(min)} exceeds the maximum ${quote(max)}`
-    : undefined;
 }
 
 /**
@@ -242,9 +228,7 @@ function planText(
   if (target === null) {
     return impossible("what it is converted into has no value");
   }
-  const own = target.only
-    ? []
-    : ownWays(items, shape, certain, pipe, compileTarget);
+  const own = target.only ? [] : ownWays(items, shape, certain, pipe);
   const regex = items.find(({ requirement }) => requirement instanceof RegExp);
   const pattern = regex && String(regex.requirement);
   return drawFrom(
@@ -270,54 +254,66 @@ function ownWays(
   shape: Shape,
   certain: boolean,
   pipe: Pipe,
-  compileTarget: CompileTarget,
 ): Way<string>[] {
-  const { formats, patterns } = shape;
+  const { formats, patterns, startsWith } = shape;
   const checksum = formats.find(isChecksummed);
   if (checksum) return checksummed(checksum, shape, pipe.accepts);
 
   const ways: Way<string>[] = [];
   const time = formats.find(isChronological);
+  const named = formats.find((type) => Object.hasOwn(FORMATS, type));
   if (time) {
     const covered = new Set([
       ...["string", "any", "unknown", "starts_with", time],
       ...["min_value", "max_value", "gt_value", "lt_value"],
     ]);
     const covers = certain && pipe.within(covered);
+    const order = readOrder(items, startsWith);
     for (const layout of chronological(
       time,
-      readOrder(items, shape.startsWith),
+      order,
+      covers ? null : pipe.accepts,
     )) {
       ways.push(() => {
         const tier = layout();
         return typeof tier === "string" ? tier : { ...tier, certain: covers };
       });
     }
-    // The bounds themselves may be written in a layout of their own.
-    const edges = edgesOf(items).filter(pipe.accepts);
-    if (edges.length > 0) ways.push(way((random) => pickOne(random, edges)));
+    // The pattern alone would draw any year.
+    if (order === null) {
+      ways.push(() =>
+        way(patterned({ ...shape, startsWith: "202" }, patterns))(),
+      );
+    }
   } else if (formats.includes("emoji")) {
     const draw = emoji({ ...shape, length: shape });
     ways.push(way(draw ?? "no sequence of emoji has the size asked for"));
-  } else {
-    const named = formats.find((type) => Object.hasOwn(FORMATS, type));
-    if (named) ways.push(...formatWays(named, items, shape, certain, pipe));
+  } else if (named) {
+    ways.push(...formatWays(named, items, shape, certain, pipe));
   }
-  if (!time) ways.push(...orderedWays(items, shape, compileTarget));
+  if (!time && isBounded(shape.words))
+    ways.push(...wordWays(shape, pipe.accepts));
   if (patterns.length > 0) {
     ways.push(...patternWays(shape, certain, pipe));
-  } else if (!time && !formats.some(isDescribed)) {
+  } else if (!named) {
     ways.push(...freeWays(shape, certain, pipe));
   }
+  // Failing that, the bounds of `minValue()` and others, named by the pipe.
+  const edges = items
+    .filter(({ type }) => /_value$/.test(type))
+    .map(({ requirement }) => requirement)
+    .filter((edge) => typeof edge === "string")
+    .filter(pipe.accepts);
+  if (edges.length > 0) ways.push(way((random) => pickOne(random, edges)));
   return ways;
 }
 
-/** Whether the format has ways of its own, next to which noise is hopeless. */
-const isDescribed = (type: string) =>
-  type === "emoji" || Object.hasOwn(FORMATS, type);
+const isBounded = ({ min, max, not }: Bounds) =>
+  min > 0 || max < Infinity || not.length > 0;
 
-/** A smaller maximum or a larger minimum rules out most realistic values. */
-const REALISTIC_LENGTHS = { max: 20, min: 24 };
+/** Shortest value of a format to make up while the maximum leaves a choice. */
+const MADE_UP = 12;
+const CHOICE = 4;
 
 function formatWays(
   named: string,
@@ -326,45 +322,42 @@ function formatWays(
   certain: boolean,
   pipe: Pipe,
 ): Way<string>[] {
-  const { realistic, frame, patterns = [], ...format } = FORMATS[named]!;
-  const { startsWith, endsWith, includes } = shape;
+  const { realistic, samples, fit, patterns = [], ...format } = FORMATS[named]!;
   const own = items.find(({ type }) => type === named)!.requirement;
   // The format's own pattern is implied by the narrower ones below.
   const others = shape.patterns.filter((regex) => regex !== own);
   const ways: Way<string>[] = [];
-  const free = startsWith === "" && includes.length === 0;
-  if (others.length === 0 && free && endsWith === "") {
-    if (pipe.within(new Set(["string", "any", "unknown", named]))) {
-      const raw = lazily(() => patterned(shape, [patterns[0]!]));
-      return [
-        way(realistic!, {
-          live: true,
-          certain: certain && format.certain === true,
-        }),
-        way(raw, { live: true }),
-      ];
-    }
-    if (
-      shape.max >= REALISTIC_LENGTHS.max &&
-      shape.min <= REALISTIC_LENGTHS.min
-    ) {
-      ways.push(way(realistic!, { live: true, attempts: REALISTIC_ATTEMPTS }));
-    }
-  }
-  if (
-    others.length === 0 &&
-    free &&
-    EMAIL_END.test(endsWith) &&
-    frame?.endsWith
-  ) {
+  /** Draws faker values where the ones like them are accepted. */
+  const addRealistic = (draw: Draw<string>, like: readonly string[]) => {
+    const accepted = like.filter(pipe.accepts).length;
+    if (accepted === 0) return;
     ways.push(
-      way((_, faker) => faker.internet.username() + endsWith, {
+      way(draw, {
         live: true,
         attempts: REALISTIC_ATTEMPTS,
+        sufficient: accepted === like.length,
+        certain:
+          certain &&
+          format.certain === true &&
+          pipe.within(new Set(["string", "any", "unknown", named])),
       }),
+    );
+  };
+  addRealistic(realistic, samples);
+
+  const parts: Parts = { ...shape, middle: shape.includes.join("") };
+  if (fit && fixedLength(shape) > 0) {
+    addRealistic(
+      (random, faker, path) =>
+        fit(realistic(random, faker, path)!, parts, faker.lorem.word()),
+      samples.map((sample) => fit(sample, parts, "sample")),
     );
   }
   if (others.length > 0) {
+    addRealistic(
+      (random, faker, path) => realistic(random, faker, path)!.toLowerCase(),
+      samples.map((sample) => sample.toLowerCase()),
+    );
     // Such a pattern often describes the whole text, or all but its start.
     const alone = patterned(shape, others);
     ways.push(way(alone));
@@ -378,81 +371,74 @@ function formatWays(
         }),
       );
     }
-  } else if (frame && startsWith + endsWith + includes.join("") !== "") {
-    const framed = {
-      ...shape,
-      startsWith: startsWith || frame.startsWith,
-      endsWith: endsWith || frame.endsWith,
-      alphabet: keep(shape.alphabet, /[a-z\d]/),
-    };
-    ways.push(way(plain(framed)));
   }
+  // Left to themselves, patterns give texts of any length, `u@l.io` included.
+  const min = Math.max(shape.min, Math.min(MADE_UP, shape.max - CHOICE));
   for (const narrow of patterns) {
-    ways.push(() => way(patterned(shape, [narrow, ...others]))());
+    ways.push(() => way(patterned({ ...shape, min }, [narrow, ...others]))());
+  }
+  if (shape.patterns.length === 0) {
+    for (const narrow of patterns) {
+      ways.push(() => way(patterned(shape, [narrow]))());
+    }
   }
   return ways;
 }
 
-const EMAIL_END = /^@[a-z\d.-]+$/i;
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
-/** Prepares a draw when it is first needed, for one that rarely is. */
-function lazily(prepare: () => Draw<string> | string): Draw<string> {
-  let draw: Draw<string> | string | undefined;
-  return (random, faker, path) => {
-    draw ??= prepare();
-    return typeof draw === "string" ? null : draw(random, faker, path);
+/** The shape with bytes and graphemes read as the lengths they allow. */
+function loosened(shape: Shape): Shape {
+  const { bytes, graphemes } = shape;
+  return {
+    ...shape,
+    min: Math.max(shape.min, Math.ceil(bytes.min / 3), graphemes.min),
+    max: Math.min(shape.max, bytes.max),
+    soft: Math.min(shape.soft, 2 * graphemes.max),
+    bytes: UNBOUNDED,
+    graphemes: UNBOUNDED,
   };
 }
+
+const isSized = ({ bytes, graphemes }: Shape) =>
+  isBounded(bytes) || isBounded(graphemes);
 
 function patternWays(
   shape: Shape,
   certain: boolean,
   pipe: Pipe,
 ): Way<string>[] {
-  const { patterns, bytes, graphemes } = shape;
+  const { patterns } = shape;
   const covered = certain && pipe.within(MATCHED);
   const ways: Way<string>[] = [
     () => way(patterned(shape, patterns), { certain: covered, misses: true })(),
   ];
   // Bytes and graphemes were read as characters, of which there may be fewer.
-  if (
-    bytes.min + graphemes.min > 0 ||
-    Math.min(bytes.max, graphemes.max) < Infinity
-  ) {
-    const loose: Shape = {
-      ...shape,
-      min: Math.max(shape.min, Math.ceil(bytes.min / 3), graphemes.min),
-      max: Math.min(shape.max, bytes.max),
-      soft: Math.min(shape.soft, 2 * graphemes.max),
-      bytes: UNBOUNDED,
-      graphemes: UNBOUNDED,
-    };
-    ways.push(() => way(patterned(loose, patterns))());
+  if (isSized(shape)) {
+    ways.push(() => way(patterned(loosened(shape), patterns))());
   }
   return ways;
 }
 
 /** Text nothing describes but its size, its ends and what it includes. */
 function freeWays(shape: Shape, certain: boolean, pipe: Pipe): Way<string>[] {
-  const { words, startsWith, includes, endsWith, alphabet } = shape;
-  const ways: Way<string>[] = [];
-  if (words.min + words.not.length > 0 || words.max < Infinity) {
-    ways.push(...wordWays(shape));
-  }
-  const fixed = startsWith + includes.join("") + endsWith;
+  const fixed = fixedParts(shape);
   const folded = pipe.strict.length < pipe.input.length;
   const lasting = folded
-    ? /^[a-z\d]*$/.test(fixed) && (fixed === "" || !/[A-Z]/.test(alphabet))
+    ? /^[a-z\d]*$/.test(fixed) &&
+      (fixed === "" || !/[A-Z]/.test(shape.alphabet))
     : /^[ -~]*$/.test(fixed);
-  ways.push(
+  const ways: Way<string>[] = [
     way(plain(shape), {
       // One byte a character, and nothing a fold would change.
-      certain: certain && lasting && !shape.capitalized && pipe.within(PLAIN),
-      // Parts that only fit by overlapping are searched for.
-      misses: fixed !== "",
+      certain: certain && lasting && pipe.within(PLAIN),
     }),
-  );
+  ];
+  if (isSized(shape)) ways.push(way(wide(shape)));
+  // The parts may only fit by overlapping, which is a matter of matching.
+  if (fixed !== "") {
+    ways.push(() => way(patterned(loosened(shape), []))());
+  }
   return ways;
 }
 
@@ -468,13 +454,6 @@ const MATCHED = new Set(
 
 const UNBOUNDED: Bounds = { min: 0, max: Infinity, not: [] };
 
-/** Texts the bounds of a pipe name, for want of anything between them. */
-const edgesOf = (items: readonly PipeItem[]): string[] =>
-  items
-    .filter(isOrder)
-    .map(({ requirement }) => requirement)
-    .filter((edge) => typeof edge === "string");
-
 /** Lengths in characters, each being one byte and one grapheme. */
 function characterBounds(shape: Shape): { min: number; max: number } {
   const { bytes, graphemes } = shape;
@@ -487,8 +466,10 @@ function characterBounds(shape: Shape): { min: number; max: number } {
 /** Free characters that long fixed parts still leave under the usual cap. */
 const ROOM = 8;
 
-const fixedLength = ({ startsWith, includes, endsWith }: Shape) =>
-  startsWith.length + includes.join("").length + endsWith.length;
+const fixedParts = ({ startsWith, includes, endsWith }: Shape) =>
+  startsWith + includes.join("") + endsWith;
+
+const fixedLength = (shape: Shape) => fixedParts(shape).length;
 
 /** Text matching patterns, or the reason why there is none. */
 function patterned(
@@ -522,11 +503,7 @@ function patterned(
   return (random) => {
     const text = plan.draw(random);
     if (text === null) return null;
-    return lower && !shape.capitalized
-      ? text.toLowerCase()
-      : upper
-        ? text.toUpperCase()
-        : text;
+    return lower ? text.toLowerCase() : upper ? text.toUpperCase() : text;
   };
 }
 
@@ -542,20 +519,47 @@ function noise(random: Random, length: number, alphabet: string): string {
         .slice(0, length);
 }
 
+interface Room {
+  length: Bounds;
+  bytes: Bounds;
+  graphemes: Bounds;
+}
+
+/** What the fixed parts leave of the length, the bytes and the graphemes. */
+function roomIn(shape: Shape): Room {
+  const fixed = fixedParts(shape);
+  const { length } = fixed;
+  let [bytes, graphemes] = [length, length];
+  if (!/^[ -~]*$/.test(fixed) && isSized(shape)) {
+    bytes = new TextEncoder().encode(fixed).length;
+    graphemes = [...new Intl.Segmenter().segment(fixed)].length;
+  }
+  const without = ({ min, max, not }: Bounds, taken: number): Bounds => ({
+    min: Math.max(0, min - taken),
+    max: max - taken,
+    not,
+  });
+  return {
+    length: without(shape, length),
+    bytes: without(shape.bytes, bytes),
+    graphemes: without(shape.graphemes, graphemes),
+  };
+}
+
+const NO_ROOM = "no text has the length, the bytes and the graphemes asked for";
+
 /** Free text between the fixed parts, or the reason why there is none. */
 function plain(shape: Shape): Draw<string> | string {
   const { startsWith, endsWith, includes, alphabet, soft, not } = shape;
-  const { min, max } = characterBounds(shape);
-  const conflict = contradiction({ min, max }, "length");
-  if (conflict) return conflict;
-  if (min > LONGEST) return `strings of ${min} characters are not supported`;
+  const { length: units, bytes, graphemes } = roomIn(shape);
+  const low = Math.max(units.min, bytes.min, graphemes.min);
+  const most = Math.min(units.max, bytes.max, graphemes.max);
+  if (low > most) return NO_ROOM;
+  if (low > LONGEST) return `strings of ${low} characters are not supported`;
   const middle = includes.join("");
   const fixed = fixedLength(shape);
-  // The parts have to overlap, which is a matter of matching.
-  if (fixed > max) return patterned(shape, []);
-  const low = Math.max(0, min - fixed);
   const room = Math.max(soft - fixed, Math.min(soft, fixed === 0 ? 0 : ROOM));
-  const high = Math.min(max - fixed, Math.max(low, room));
+  const high = Math.min(most, Math.max(low, room));
   if (alphabet === "" && low > 0) return "every character is excluded";
   let length = (random: Random) => intBetween(random, low, high);
   if (alphabet === "") length = () => 0;
@@ -565,23 +569,11 @@ function plain(shape: Shape): Draw<string> | string {
     // Ruled out up to the cap: the next one allowed is as short as it gets.
     let next = high + 1;
     while (allowed.length === 0) {
-      if (next + fixed > max) return "every length is excluded";
+      if (next > most) return "every length is excluded";
       if (!not.includes(next + fixed)) allowed.push(next);
       next++;
     }
     length = (random) => pickOne(random, allowed);
-  }
-  if (shape.capitalized) {
-    return (random) => {
-      const text = noise(random, length(random), alphabet);
-      return (
-        startsWith +
-        text.charAt(0).toUpperCase() +
-        text.slice(1) +
-        middle +
-        endsWith
-      );
-    };
   }
   if (fixed === 0) return (random) => noise(random, length(random), alphabet);
   return (random) => {
@@ -597,101 +589,97 @@ function plain(shape: Shape): Draw<string> | string {
   };
 }
 
-/** Sentences of a given number of words. */
-function wordWays(shape: Shape): Way<string>[] {
-  const { words, alphabet, soft } = shape;
-  const { min, max } = characterBounds(shape);
-  const most = Math.min(words.max, Math.max(words.min, 5));
-  const counts: number[] = [];
-  for (let n = Math.max(1, words.min); n <= most; n++) {
-    if (!words.not.includes(n) && 2 * n - 1 <= max) counts.push(n);
+/** Characters by the bytes they take, all of one UTF-16 unit. */
+const BASES = [
+  [...LETTERS],
+  [..."éèàùçñöüßøåœ"],
+  [..."あいうえおかきくけこさしすせそ"],
+];
+/** Marks that belong to the character before them, of two and three bytes. */
+const MARKS = [
+  [..."\u0301\u0300\u0302\u0308"],
+  [..."\u20d0\u20d1\u20d6\u20d7"],
+];
+
+/**
+ * Text of more bytes than characters, or of fewer graphemes: letters of one to
+ * three bytes, and marks on the first one, which add none to its grapheme.
+ */
+function wide(shape: Shape): Draw<string> | string {
+  const { startsWith, endsWith, includes } = shape;
+  const { length, bytes, graphemes } = roomIn(shape);
+  const units = Math.max(length.min, graphemes.min, Math.ceil(bytes.min / 3));
+  const letters = Math.min(units, graphemes.max);
+  const marks = units - letters;
+  const size = Math.max(bytes.min, letters + 2 * marks);
+  if (
+    units > length.max ||
+    size > Math.min(bytes.max, 3 * units) ||
+    (letters < 1 && marks > 0)
+  ) {
+    return NO_ROOM;
   }
-  const ways: Way<string>[] = [];
-  if (counts.length > 0) {
-    const letters = keep(alphabet, /[a-z]/) || keep(alphabet, /[A-Z]/);
-    ways.push(
-      way(
-        (random, faker) => {
-          const count = pickOne(random, counts);
-          return Array.from({ length: count }, () => faker.lorem.word()).join(
-            " ",
-          );
-        },
-        { attempts: REALISTIC_ATTEMPTS, live: true },
-      ),
+  if (units > LONGEST) {
+    return `strings of ${units} characters are not supported`;
+  }
+  return (random) => {
+    let spare = size - letters - 2 * marks;
+    const take = (most: number) => {
+      const taken = Math.min(most, spare);
+      spare -= taken;
+      return taken;
+    };
+    const text = Array.from({ length: letters }, () =>
+      pickOne(random, BASES[take(2)]!),
     );
-    if (letters !== "") {
-      ways.push(
-        way((random) => {
-          const count = pickOne(random, counts);
-          const spaces = count - 1;
-          const least = Math.max(count, min - spaces);
-          const letterCount = intBetween(
-            random,
-            least,
-            Math.max(least, Math.min(max - spaces, soft, 6 * count)),
-          );
-          // The words share the letters evenly, the first ones the remainder.
-          const parts: string[] = [];
-          for (let i = 0; i < count; i++) {
-            const extra = i < letterCount % count ? 1 : 0;
-            const size = Math.floor(letterCount / count) + extra;
-            parts.push(noise(random, size, letters));
-          }
-          return parts.join(" ");
-        }),
+    for (let i = 0; i < marks; i++) {
+      text[0] += pickOne(random, MARKS[take(1)]!);
+    }
+    return startsWith + includes.join("") + text.join("") + endsWith;
+  };
+}
+
+/** Sentences of a given number of words, around whatever else is asked for. */
+function wordWays(shape: Shape, accepts: Pipe["accepts"]): Way<string>[] {
+  const { words, patterns } = shape;
+  const { min, max } = words;
+  const least = Math.max(1, min);
+  const most = Math.max(least, Math.min(max, min + 4));
+  const ways: Way<string>[] = [];
+  if (max > 0) {
+    if (patterns.length === 0) {
+      const { startsWith, endsWith } = shape;
+      // `Hello` and `foo` are words of their own, `(` and `!` are not.
+      const start = startsWith + (/[a-z\d]$/i.test(startsWith) ? " " : "");
+      const middle = shape.includes.map((text) => ` ${text}`).join("");
+      const end = (/^[a-z\d]/i.test(endsWith) ? " " : "") + endsWith;
+      const taken = (start + middle + end).match(/[a-z\d]\S*/gi)?.length ?? 0;
+      const sentence = (count: number, word: () => string) =>
+        start +
+        Array.from({ length: Math.max(1, count - taken) }, word).join(" ") +
+        middle +
+        end;
+      // Words too long or too few for the rest of the pipe are made up.
+      if (accepts(sentence(least, () => "tempora"))) {
+        ways.push(
+          way(
+            (random, faker) =>
+              sentence(intBetween(random, least, most), () =>
+                faker.lorem.word(),
+              ),
+            { attempts: REALISTIC_ATTEMPTS, live: true, sufficient: true },
+          ),
+        );
+      }
+    }
+    for (const character of ["[A-Za-z]", "\\S"]) {
+      const spaced = `^(?:${character}+ ){${least - 1},${most - 1}}${character}+$`;
+      ways.push(() =>
+        way(patterned(shape, [...patterns, new RegExp(spaced)]))(),
       );
     }
   }
-  if (words.min === 0) ways.push(way(() => ""));
-  return ways;
-}
-
-const isOrder = ({ type }: PipeItem) => /^(?:min|max|gt|lt)_value$/.test(type);
-
-/** Texts that compare as wanted to what `minValue()` and others name. */
-function orderedWays(
-  items: readonly PipeItem[],
-  shape: Shape,
-  compileTarget: CompileTarget,
-): Way<string>[] {
-  const bounds = items.filter(isOrder);
-  if (bounds.length === 0) return [];
-  const { min, max } = characterBounds(shape);
-  const { alphabet, soft, endsWith } = shape;
-  const room = Math.min(max, Math.max(soft, min)) - endsWith.length;
-  const free = (random: Random, most: number) =>
-    most < 1
-      ? ""
-      : noise(
-          random,
-          intBetween(random, min > soft ? most : 1, most),
-          alphabet,
-        );
-  const edges = edgesOf(items);
-  const ways: Way<string>[] = [];
-  if (edges.length > 0) {
-    const first = [...alphabet].filter((character) =>
-      edges.every((edge) => character < edge),
-    );
-    ways.push(
-      // Longer than a minimum, or starting before a maximum.
-      way((random) => {
-        const edge = pickOne(random, edges);
-        return edge + free(random, room - edge.length) + endsWith;
-      }),
-      way((random) =>
-        first.length === 0
-          ? null
-          : pickOne(random, first) + free(random, room - 1) + endsWith,
-      ),
-      way((random) => pickOne(random, edges)),
-    );
-  }
-  // Next to a number, a text is compared as the number it writes.
-  if (bounds.some(({ requirement }) => typeof requirement === "number")) {
-    ways.push(...numericWays("number", bounds, shape, compileTarget));
-  }
+  if (min === 0) ways.push(way(() => ""));
   return ways;
 }
 

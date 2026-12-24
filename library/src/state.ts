@@ -1,10 +1,9 @@
 /** What one `generate()` call carries through the tree of schemas. */
 import type { Faker } from "@faker-js/faker";
-import { MockGenerationError } from "./errors.ts";
+import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import type { ResolvedOptions } from "./options.ts";
-import type { Plan } from "./plan.ts";
 import { randomOf } from "./random.ts";
-import { messageOf, type Refusal } from "./validate.ts";
+import type { Refusal } from "./validate.ts";
 
 /** An object entry left out, as opposed to one set to `undefined`. */
 export const ABSENT = Symbol("absent");
@@ -12,8 +11,11 @@ export const ABSENT = Symbol("absent");
 /** Bits of the mode a node is drawn in. */
 export const NO_UNDEFINED = 1;
 export const NO_NULL = 2;
+export const NO_EMPTY = NO_UNDEFINED | NO_NULL;
 /** The node is an object entry that may be left out. */
 export const MAY_OMIT = 4;
+
+export const EMPTY_VALUES = [null, undefined] as const;
 
 /** Whether the mode refuses `value` as an empty one. */
 export function refusedBy(mode: number, value: unknown): boolean {
@@ -23,13 +25,19 @@ export function refusedBy(mode: number, value: unknown): boolean {
   );
 }
 
+interface Failures {
+  count: number;
+  /** How often the branch is still to be passed over. */
+  skips: number;
+}
+
 /** What a generator learns from one value to the next. */
 export interface Memory {
-  /** Branches that could not be drawn, and how many times. */
-  readonly failed: Map<Plan, number>;
+  /** Branches that could not be drawn since they last were. */
+  readonly failed: Map<object, Failures>;
   /**
    * A value whose nodes were all proven was refused as a whole: code of the
-   * user's in a transformation throws or reports issues. Every node that has
+   * user's in a transformation may throw or report issues. Every node that has
    * some is then parsed on its own.
    */
   distrust: boolean;
@@ -53,6 +61,8 @@ export interface State {
   nesting: number;
   /** Refused draws since the outermost checked node began. */
   refusals: number;
+  /** Branches given up since the start. */
+  failures: number;
   /** A hook supplied an object: it may hold what a parse strips. */
   foreign: boolean;
   /** The last value a node accepted by parsing it, and what came out. */
@@ -80,6 +90,7 @@ export function createState(
     expansions: 0,
     nesting: 0,
     refusals: 0,
+    failures: 0,
     foreign: false,
     parsedBy: null,
     parsedInput: undefined,
@@ -103,10 +114,7 @@ export function failure(
   reason: string,
   cause?: unknown,
 ): MockGenerationError {
-  return new MockGenerationError(
-    `Cannot generate a value at "${state.path}" (schema type "${schemaType}"): ${reason}`,
-    { path: state.path, schemaType, cause },
-  );
+  return cannotGenerate(reason, { path: state.path, schemaType, cause });
 }
 
 /** A mistake in the schema or in a hook, which no other branch must hide. */
@@ -116,8 +124,63 @@ export function defect(error: MockGenerationError): MockGenerationError {
 }
 
 /** Whether another branch may be drawn instead of the one that threw. */
-export function isRecoverable(error: unknown): boolean {
+function isRecoverable(error: unknown): boolean {
   return error instanceof MockGenerationError && !defects.has(error);
+}
+
+/** Failures in a row before a branch is passed over. */
+const MAX_FAILURES = 5;
+/** How much longer a branch is passed over after each more of them. */
+const PATIENCE = 4;
+
+/** Where to resume after a branch that threw. */
+export interface Place {
+  path: string;
+  depth: number;
+  nesting: number;
+}
+
+/**
+ * Resumes at `place` after `branch`, which it can do without, threw. Throws
+ * again what must not go unnoticed.
+ */
+export function recover(
+  error: unknown,
+  state: State,
+  branch: object,
+  { path, depth, nesting }: Place,
+): void {
+  if (!isRecoverable(error)) throw error;
+  state.failures++;
+  state.path = path;
+  state.depth = depth;
+  state.nesting = nesting;
+  state.lastFailure = error;
+  const { failed } = state.memory;
+  const count = (failed.get(branch)?.count ?? 0) + 1;
+  const skips = PATIENCE * Math.max(0, count - MAX_FAILURES + 1);
+  failed.set(branch, { count, skips });
+}
+
+/** Forgets the failures of a branch that was drawn at last. */
+export function succeed(state: State, branch: object): void {
+  if (state.memory.failed.size > 0) state.memory.failed.delete(branch);
+}
+
+/**
+ * Whether to do without a branch that keeps failing. It is given another
+ * chance now and then, less and less often: it may only be hard to draw. A
+ * `resolve` hook answers differently from one place to the next: with one,
+ * nothing can be told in advance.
+ */
+export function isPassedOver(state: State, branch: object): boolean {
+  if (state.memory.failed.size === 0 || state.options.resolve !== null) {
+    return false;
+  }
+  const failures = state.memory.failed.get(branch);
+  if (failures === undefined || failures.skips === 0) return false;
+  failures.skips--;
+  return true;
 }
 
 /** The error to show for anything thrown while drawing the current node. */
@@ -150,6 +213,33 @@ export function isTight(state: State): boolean {
     state.depth > 0 &&
     (state.depth >= SHALLOW || state.expansions >= MAX_EXPANSIONS)
   );
+}
+
+/**
+ * Nested recursive schemas past which none is entered any more. Avoiding
+ * recursion starts much sooner: only a schema that has no other way, for a
+ * reason that was not foreseen, gets there.
+ */
+const MAX_DEPTH = 50;
+/**
+ * Branches given up in one `generate()` before schemas do without recursion.
+ * Where most branches have no value, those left to try multiply from one level
+ * to the next.
+ */
+const MAX_GIVEN_UP = 10_000;
+
+/** Goes that many recursive lazy schemas deeper. */
+export function deepen(state: State, levels: number): void {
+  const { depth, failures } = state;
+  if (depth >= MAX_DEPTH || (depth > 0 && failures > MAX_GIVEN_UP)) {
+    throw endless(state);
+  }
+  state.depth += levels;
+  state.expansions += levels;
+}
+
+export function endless(state: State): MockGenerationError {
+  return failure(state, "lazy", "the recursive schema has no finite value");
 }
 
 export function isPlainObject(value: unknown): value is object {

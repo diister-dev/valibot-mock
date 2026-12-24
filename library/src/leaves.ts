@@ -3,7 +3,7 @@
  * a value is then a call to a function made for it.
  */
 import type { Faker } from "@faker-js/faker";
-import { MockGenerationError } from "./errors.ts";
+import { cannotGenerate, messageOf, MockGenerationError } from "./errors.ts";
 import { blobLeaf, instanceLeaf } from "./leaf-objects.ts";
 import { bigintLeaf, dateLeaf, numberLeaf } from "./leaf-number.ts";
 import {
@@ -16,16 +16,16 @@ import {
   type LeafSchema,
   oneOf,
   type Pipe,
-  type PipeItem,
   readPipe,
-  roleOf,
 } from "./leaf-pipe.ts";
 import { stringLeaf } from "./leaf-string.ts";
 import { characters, intBetween, randomOf } from "./random.ts";
 import type { SemanticGenerator } from "./semantics.ts";
 
-export type { LeafDefaults, LeafSchema, PipeItem } from "./leaf-pipe.ts";
+export type { LeafDefaults, LeafSchema } from "./leaf-pipe.ts";
+export type { PipeItem } from "./schema.ts";
 export { collectionBounds } from "./leaf-objects.ts";
+import type { PipeItem } from "./schema.ts";
 
 export interface LeafPlan {
   /**
@@ -36,8 +36,6 @@ export interface LeafPlan {
   draw(faker: Faker, path: string, semantic: SemanticGenerator | null): unknown;
   /** Every drawn value passes the whole pipe: it needs no parse to tell. */
   proven: boolean;
-  /** Set when no value exists, to why: `draw` always throws. */
-  impossible?: string;
 }
 
 const SEMANTIC_ATTEMPTS = 5;
@@ -63,7 +61,7 @@ export function compileLeaf(
   }
   if (!leaf) return null;
   const { draw, accepts, proven } = leaf;
-  const plan: LeafPlan = {
+  return {
     proven,
     draw(faker, path, semantic) {
       try {
@@ -79,24 +77,24 @@ export function compileLeaf(
       }
     },
   };
-  if (leaf.impossible !== undefined) plan.impossible = leaf.impossible;
-  return plan;
 }
 
 function failure(error: unknown, path: string, schemaType: string): Error {
   if (error instanceof MockGenerationError) return error;
-  const message = error instanceof Error ? error.message : String(error);
+  const message = messageOf(error);
   const own = error instanceof LeafFailure;
   const pattern = own ? error.pattern : undefined;
   const text =
     pattern === undefined || message.includes(pattern)
       ? message
       : `${message} (pattern ${pattern})`;
-  return new MockGenerationError(
-    `Cannot generate a value of type "${schemaType}" at "${path}": ${text}`,
+  return cannotGenerate(text, {
+    path,
+    schemaType,
+    pattern,
     // A failure found here has nothing more to tell than its message.
-    { path, schemaType, pattern, cause: own ? undefined : error },
-  );
+    cause: own ? undefined : error,
+  });
 }
 
 function compile(
@@ -119,7 +117,9 @@ function compile(
     case "boolean":
       return oneOf([true, false], pipe);
     case "literal":
-      return oneOf([schema["literal"]], pipe);
+      return Number.isNaN(schema["literal"])
+        ? impossible("NaN equals no value, not even itself")
+        : oneOf([schema["literal"]], pipe);
     case "picklist":
       return oneOf(schema["options"] as unknown[], pipe);
     case "enum":
@@ -146,7 +146,7 @@ function compile(
       return compileInstance(schema, pipe);
     case "any":
     case "unknown":
-      return narrowed(pipe, defaults) ?? anything(pipe, defaults);
+      return anything(pipe, defaults);
     case "custom":
       return customLeaf(schema, pipe);
     case "never":
@@ -164,7 +164,7 @@ function checked<T>(draw: Draw<T>, pipe: Pipe, subject: string): Leaf<T> {
 
 const NOTHING: ReadonlySet<string> = new Set();
 
-/** A schema of any type, or a stand-in when only the caller could draw it. */
+/** A schema of any type, those that hold others drawn by the caller. */
 function compileTarget(
   schema: LeafSchema,
   rest: readonly PipeItem[],
@@ -172,27 +172,8 @@ function compileTarget(
 ): Leaf {
   const leaf = compile(schema, rest, defaults);
   if (leaf) return leaf;
-  const nested = defaults.compileNested?.(schema);
-  if (nested) {
-    return { proven: false, draw: (_, faker, path) => nested(faker, path) };
-  }
-  const list = /array|tuple/.test(schema.type);
-  return { proven: false, draw: () => (list ? [] : {}) };
-}
-
-/** `any` and `unknown` take the type a schema later in the pipe gives them. */
-function narrowed(pipe: Pipe, defaults: LeafDefaults): Leaf | null {
-  const { items } = pipe;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]!;
-    if (item.kind === "schema" && !["any", "unknown"].includes(item.type)) {
-      const rest = [...items.slice(0, i), ...items.slice(i + 1)];
-      return compileTarget(item, rest, defaults);
-    }
-    const role = roleOf(item);
-    if (role !== "constraint" && role !== "unknown") return null;
-  }
-  return null;
+  const nested = defaults.compileNested(schema);
+  return { proven: false, draw: (_, faker, path) => nested(faker, path) };
 }
 
 /** Without a schema to tell the type, the validations often do. */

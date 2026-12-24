@@ -8,7 +8,7 @@ import {
   resolveOptions,
   resolveSizes,
 } from "./options.ts";
-import { exhausted, type Plan, run } from "./plan.ts";
+import { exhausted, isValid, type Plan, run } from "./plan.ts";
 import {
   createMemory,
   createState,
@@ -36,13 +36,14 @@ export function createMockGenerator<TSchema extends v.GenericSchema>(
   const resolved: ResolvedOptions = resolveOptions(options);
   const faker = createFaker(options.faker);
   const memory = createMemory();
+  let plan: Plan | undefined;
 
   function generate(
     overrides?: Partial<v.InferOutput<TSchema>>,
   ): v.InferOutput<TSchema> {
     const state = createState(resolved, faker, memory);
     try {
-      const plan = compiler.plan(schema, state);
+      plan ??= compiler.plan(schema, state);
       if (!holdsFields(overrides)) return drawOutput(schema, plan, state, 0);
       const output = drawOutput(schema, plan, state, NO_NULL | NO_UNDEFINED);
       return override(output, overrides, plan);
@@ -86,7 +87,7 @@ function drawOutput(
       return state.parsedOutput;
     }
     if (!state.foreign && isIdentity(schema)) return input;
-    if (plan.check(state, input)) return state.parsedOutput;
+    if (isValid(plan, state, input, true)) return state.parsedOutput;
     // Every node vouched for its value: a transformation is what refuses it,
     // and has to be tried node by node from now on.
     state.memory.distrust = true;

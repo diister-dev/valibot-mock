@@ -278,6 +278,73 @@ test("an intersection satisfies all its sides at once", () => {
   );
 });
 
+test("an intersection draws the options that its other sides accept", () => {
+  const choice = v.variant("t", [
+    v.object({ t: v.literal("a"), x: v.string() }),
+    v.object({ t: v.literal("b"), y: v.string() }),
+    v.object({ t: v.picklist(["b", "c"]), z: v.string() }),
+  ]);
+  const chosen = draw(v.intersect([choice, v.object({ t: v.literal("b") })]));
+  assert(chosen.every((value) => value.t === "b"));
+  assert(chosen.some((value) => "y" in value));
+  assert(chosen.some((value) => "z" in value));
+
+  const { string, number, object, union } = v;
+  const either = union([object({ k: string() }), object({ k: number() })]);
+  draw(v.intersect([either, object({ k: string(), z: string() })]));
+  draw(v.intersect([union([string(), number(), v.null()]), string()]));
+  // Only drawing tells which options have a value in common.
+  const long = v.pipe(string(), v.minLength(9));
+  const short = v.pipe(string(), v.maxLength(3));
+  const sizes = union([object({ k: long }), object({ k: short })]);
+  draw(v.intersect([sizes, object({ k: short })]));
+});
+
+test("an intersection is empty when all its sides may be", () => {
+  const text = v.nullable(v.string());
+  const values = draw(v.intersect([text, v.nullable(v.string())]));
+  assert(values.includes(null) && values.some((x) => typeof x === "string"));
+  // Nothing else suits both.
+  const nothing = v.intersect([text, v.nullable(v.number())]);
+  assert(draw(nothing).every((value) => value === null));
+  const entries = v.intersect([
+    v.object({ k: text }),
+    v.object({ k: v.nullable(v.number()) }),
+  ]);
+  assert(draw(entries).every(({ k }) => k === null));
+  const present = draw(v.nonNullable(v.intersect([text, text])));
+  assert(present.every((value) => typeof value === "string"));
+  assert(!draw(v.intersect([text, v.string()])).includes(null as never));
+});
+
+test("a strict side of an intersection drops what the others can omit", () => {
+  const schema = v.intersect([
+    v.strictObject({ a: v.string() }),
+    v.object({ a: v.string(), b: v.optional(v.string()) }),
+  ]);
+  assert(draw(schema).every((value) => !("b" in value)));
+});
+
+test("an entry is not left out for a default that its pipe refuses", () => {
+  const name = v.pipe(v.optional(v.string(), ""), v.nonEmpty());
+  const entries = Object.fromEntries([..."abcdefgh"].map((key) => [key, name]));
+  for (let seed = 0; seed < 100; seed++) {
+    const value = createMockGenerator(v.object(entries), {
+      faker: { seed },
+    }).generate();
+    assert(Object.values(value).every((text) => text !== ""));
+  }
+});
+
+test("mapItems() keeps the length that a later action asks for", () => {
+  const items = v.pipe(
+    v.array(v.string()),
+    v.mapItems((item) => item),
+    v.length(50),
+  );
+  assertEquals(createMockGenerator(items).generate().length, 50);
+});
+
 test("fake() on one side of an intersection is used", () => {
   const schema = v.intersect([
     v.pipe(

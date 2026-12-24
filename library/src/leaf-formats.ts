@@ -1,7 +1,8 @@
 /** Realistic values of the string formats valibot knows by name. */
-import type { Draw, PipeItem, Way } from "./leaf-pipe.ts";
+
+import type { Draw, Way } from "./leaf-pipe.ts";
 import { fitWindow } from "./leaf-pipe.ts";
-import { referenceTime, YEAR } from "./leaf-number.ts";
+import { latest, referenceTime, YEAR } from "./leaf-number.ts";
 import {
   characters,
   intBetween,
@@ -9,32 +10,83 @@ import {
   type Random,
   uuid,
 } from "./random.ts";
+import type { PipeItem } from "./schema.ts";
+
+/** The fixed parts of a text. */
+export interface Parts {
+  startsWith: string;
+  middle: string;
+  endsWith: string;
+}
 
 export interface Format {
   /** Draws a value as found in the wild. */
-  realistic?: Draw<string>;
+  realistic: Draw<string>;
   /** Every realistic value matches the format. */
   certain?: boolean;
   /**
+   * Realistic values, some of the shortest and longest that are common: where
+   * none is accepted it is not worth drawing any.
+   */
+  samples: readonly string[];
+  /** Fits a realistic value around fixed parts, `word` filling a gap. */
+  fit?(value: string, parts: Parts, word: string): string;
+  /**
    * Narrower patterns than the format's own, tried in this order when the
-   * value also has to fit bounds, a prefix or another pattern.
+   * value also has to fit bounds or another pattern.
    */
   patterns?: readonly RegExp[];
-  /** What completes a text that is given its other end. */
-  frame?: { startsWith: string; endsWith: string };
 }
 
 const HOST = "[a-z]+(?:-[a-z]+)?\\.(?:com|net|org|io)";
 const DIGITS = "0123456789";
 const HEX = "0123456789abcdef";
 
+/** The host with another end: a suffix, or all that follows a subdomain. */
+function endHost(host: string, end: string): string {
+  if (end === "") return host;
+  const dot = host.lastIndexOf(".");
+  return end.startsWith(".") ? host.slice(0, dot) + end : end;
+}
+
+function fitEmail(value: string, parts: Parts): string {
+  const { startsWith, middle, endsWith } = parts;
+  const [name, host] = value.split("@") as [string, string];
+  let text = startsWith;
+  // `bob` is completed to `bob.Una_Rath`, `bob.` and `bob@` as they are.
+  if (!text.includes("@")) text += (/[a-z\d]$/i.test(text) ? "." : "") + name;
+  text += middle;
+  if (endsWith.includes("@")) return text + endsWith;
+  return (text.includes("@") ? text : `${text}@`) + endHost(host, endsWith);
+}
+
+const TOP_LEVEL = /^\.(?:com|net|org|info|biz|io|dev|app|eu|uk|fr|de|es|it)$/;
+
+function fitUrl(value: string, parts: Parts, word: string): string {
+  const { startsWith, middle, endsWith } = parts;
+  const host = value.replace(/^https:\/\/|\/$/g, "");
+  let text = startsWith || "https://";
+  // `data:` and `mailto:` have no host.
+  if (!text.includes("://")) return text + middle + word + endsWith;
+  if (/[/.]$/.test(text) && !/:\/\/[^/]+\//.test(text)) {
+    if (middle === "" && TOP_LEVEL.test(endsWith)) {
+      return text + endHost(host, endsWith);
+    }
+    text += host;
+    if (middle + endsWith === "") return text;
+  }
+  if (!/:\/\/[^/]+\//.test(text)) text += "/";
+  return text + middle + word + endsWith;
+}
+
 const EMAIL: Format = {
   realistic: (_, faker) => faker.internet.email(),
+  samples: ["Una.Rath@yahoo.com", "Clement_Ratke57@hotmail.com"],
+  fit: fitEmail,
   patterns: [
     new RegExp(`^[a-z]+(?:[._][a-z]+)?\\d{0,2}@${HOST}$`),
     /^[a-z\d]+@[a-z\d]+\.[a-z]{2,}$/,
   ],
-  frame: { startsWith: "", endsWith: "@example.com" },
 };
 
 const ipv4: Draw<string> = (random) =>
@@ -47,35 +99,49 @@ const ipv6: Draw<string> = (random) => {
   return text;
 };
 
+const SAMPLE_IPV4 = "79.118.189.124";
+const SAMPLE_IPV6 = "1c7b:f881:47ac:614e:37e0:9f38:e28c:a737";
+const SAMPLE_UUID = "1c7bf881-47ac-4614-8e37-e09f38e28ca7";
+
 export const FORMATS: Readonly<Record<string, Format>> = {
   email: EMAIL,
   rfc_email: EMAIL,
   url: {
     realistic: (_, faker) => faker.internet.url(),
+    samples: ["https://bad-yogurt.info/", "https://well-lit-carnival.name"],
+    fit: fitUrl,
     patterns: [
       new RegExp(`^https://${HOST}(?:/[a-z\\d]+)*/?$`),
       /^https?:\/\/[a-z\d]+(?:[.-][a-z\d]+)*(?::\d{2,4})?(?:\/[\w.~%-]*)*(?:\?[\w=&-]*)?(?:#[\w-]*)?$/,
       /^[a-z]+:[\w/.~?#&=:;,@!$'()*+-]+$/,
     ],
-    frame: { startsWith: "https://example.com/", endsWith: "" },
   },
   domain: {
     realistic: (_, faker) => faker.internet.domainName(),
+    samples: ["sad-barium.com", "talkative-pantyhose.info"],
+    fit: (value, { startsWith, middle, endsWith }, word) =>
+      startsWith +
+      middle +
+      (endsWith === "" || endsWith.startsWith(".")
+        ? endHost(value, endsWith)
+        : word + (/^[a-z\d]/i.test(endsWith) ? "." : "") + endsWith),
     patterns: [new RegExp(`^${HOST}$`), /^[a-z\d]+(?:\.[a-z\d]+)*\.[a-z]{2,}$/],
   },
   uuid: {
     realistic: uuid,
+    samples: [SAMPLE_UUID],
     certain: true,
     patterns: [
       /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
       /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/,
     ],
   },
-  ipv4: { realistic: ipv4, certain: true },
-  ipv6: { realistic: ipv6, certain: true },
+  ipv4: { realistic: ipv4, samples: [SAMPLE_IPV4], certain: true },
+  ipv6: { realistic: ipv6, samples: [SAMPLE_IPV6], certain: true },
   ip: {
     realistic: (random, faker, path) =>
       (random() < 0.5 ? ipv4 : ipv6)(random, faker, path),
+    samples: [SAMPLE_IPV4, SAMPLE_IPV6],
     certain: true,
   },
 };
@@ -213,7 +279,7 @@ export interface EmojiShape {
   bytes: { min: number; max: number };
 }
 
-/** A few emoji whose count, length and bytes are within `shape`. */
+/** A few emoji, often enough of the count, length and bytes asked for. */
 export function emoji(shape: EmojiShape): Draw<string> | null {
   const { graphemes, length, bytes } = shape;
   // Each emoji is one grapheme, of 1 unit and 3 bytes or 2 units and 4 bytes.
@@ -224,24 +290,10 @@ export function emoji(shape: EmojiShape): Draw<string> | null {
     Math.ceil(bytes.min / 4),
   );
   const most = Math.min(graphemes.max, length.max, Math.floor(bytes.max / 3));
-  const fits: [count: number, narrow: number][] = [];
-  for (let count = least; count <= Math.min(most, least + 2); count++) {
-    for (let narrow = 0; narrow <= count; narrow++) {
-      const units = 2 * count - narrow;
-      const size = 4 * count - narrow;
-      if (
-        units >= length.min &&
-        units <= length.max &&
-        size >= bytes.min &&
-        size <= bytes.max
-      ) {
-        fits.push([count, narrow]);
-      }
-    }
-  }
-  if (fits.length === 0) return null;
+  if (least > most) return null;
   return (random) => {
-    const [count, narrow] = pickOne(random, fits);
+    const count = intBetween(random, least, Math.min(most, least + 2));
+    const narrow = intBetween(random, 0, count);
     let text = "";
     for (let i = 0; i < count; i++) {
       text += pickOne(random, i < narrow ? NARROW_EMOJI : WIDE_EMOJI);
@@ -284,6 +336,7 @@ const spaced = (iso: string, end: number) =>
 
 const DAY = 86_400_000;
 const WEEKS = 52;
+const MEAN_YEAR = 365.2425 * DAY;
 
 /** The layouts of each format, the usual one first. */
 const SCALES: Readonly<Record<string, readonly Scale[]>> = {
@@ -326,11 +379,7 @@ const SCALES: Readonly<Record<string, readonly Scale[]>> = {
       year: WEEKS,
       write: (tick) =>
         `${String(Math.floor(tick / WEEKS)).padStart(4, "0")}-W${two((tick % WEEKS) + 1)}`,
-      tickOf: (time) => {
-        const year = new Date(time).getUTCFullYear();
-        const week = Math.floor((time - Date.UTC(year, 0)) / (7 * DAY));
-        return year * WEEKS + Math.min(week, WEEKS - 1);
-      },
+      tickOf: (time) => Math.floor((time - YEAR_0) / (MEAN_YEAR / WEEKS)),
     },
   ],
 };
@@ -378,10 +427,15 @@ function search(scale: Scale, reached: (text: string) => boolean): number {
   return low;
 }
 
-/** Ways to write a chronological format within `order`, one a layout. */
+/**
+ * Ways to write a chronological format within `order`, one a layout. With
+ * `accepts`, what else the text has to pass, days and weeks are gone through
+ * until one does: one in thirty ends with `-01`.
+ */
 export function chronological(
   type: string,
   order: Order | null,
+  accepts: ((text: string) => boolean) | null,
 ): Way<string>[] {
   return SCALES[type]!.map((scale) => () => {
     const { first, last, year, write, tickOf } = scale;
@@ -394,22 +448,28 @@ export function chronological(
       if (min === first) min = undefined;
       if (max === last) max = undefined;
     }
+    const steps = accepts && year <= 366 ? year : 0;
+    const writeFrom = (tick: number, low: number, high: number) => {
+      let text = write(tick);
+      for (let i = 1; i <= steps && !accepts!(text); i++) {
+        text = write(low + ((tick - low + i) % (high - low + 1)));
+      }
+      return text;
+    };
     if (!tickOf || (min !== undefined && max !== undefined)) {
       const low = min ?? first;
       const high = max ?? last;
-      return { draw: (random) => write(intBetween(random, low, high)) };
+      return {
+        draw: (random) => writeFrom(intBetween(random, low, high), low, high),
+      };
     }
     return {
       draw: (random, faker) => {
-        const now = tickOf(referenceTime(faker));
-        const [low, high] = fitWindow(now - year, now, min, max);
-        return write(
-          intBetween(
-            random,
-            Math.max(first, Math.ceil(low)),
-            Math.min(last, Math.floor(high)),
-          ),
-        );
+        const now = latest(tickOf(referenceTime(faker)), year, first, last);
+        const usual = fitWindow(now - year, now, min, max);
+        const low = Math.max(first, Math.ceil(usual[0]));
+        const high = Math.min(last, Math.floor(usual[1]));
+        return writeFrom(intBetween(random, low, high), low, high);
       },
     };
   });

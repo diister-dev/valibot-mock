@@ -80,6 +80,21 @@ const intersected: Schema = v.intersect([
   v.object({ id: v.string() }),
   v.object({ children: v.array(v.lazy(() => intersected)) }),
 ]);
+/** The empty value has to be the choice of both sides at once. */
+const sides: Schema = v.intersect([
+  v.object({ child: v.nullable(v.lazy(() => sides)) }),
+  v.object({ child: v.nullable(v.lazy(() => sides)), n: v.number() }),
+]);
+/** The type of the items is that of a schema later in their pipe. */
+const piped: Schema = v.object({
+  id: v.string(),
+  children: v.array(
+    v.pipe(
+      v.unknown(),
+      v.lazy(() => piped),
+    ),
+  ),
+});
 /** A getter that never returns the same schema twice. */
 const fresh = (): Schema =>
   v.lazy(() => v.object({ children: v.array(fresh()) }));
@@ -99,6 +114,8 @@ const SCHEMAS: Record<string, Schema> = {
   checked,
   intersected,
   "fresh getter": fresh(),
+  "both sides of an intersection": sides,
+  "an unknown piped into itself": piped,
 };
 
 function countNodes(value: unknown): number {
@@ -202,4 +219,91 @@ test("a getter that reads its argument gets values it accepts", () => {
     MockGenerationError,
     "getter",
   );
+});
+
+test("an empty value refused all the way down is no way out", () => {
+  const node: Schema = v.nullable(
+    v.object({
+      next: v.nonNullable(
+        v.union([
+          v.lazy(() => node),
+          v.object({ r: v.nonNullable(v.lazy(() => node)) }),
+        ]),
+      ),
+    }),
+  );
+  const start = performance.now();
+  assertEquals(createMockGenerator(node).generate(), null);
+  assert(performance.now() - start < 2000);
+});
+
+test("an empty value that a check refuses is no way out", () => {
+  const node: Schema = v.union([
+    v.string(),
+    v.object({
+      next: v.pipe(
+        v.nullable(v.object({ node: v.lazy(() => node) })),
+        v.check((value) => value !== null),
+      ),
+    }),
+  ]);
+  for (const value of createMockGenerator(node).generateMany(100)) {
+    assert(v.is(node, value));
+  }
+});
+
+test("branches without a value do not multiply from level to level", () => {
+  // The sides of `both` have nothing in common, which only drawing tells.
+  const word = v.pipe(v.custom<string>((x) => typeof x === "string"));
+  const node: Schema = v.union([
+    v.number(),
+    v.object({
+      a: v.optional(v.lazy(() => node)),
+      both: v.intersect([v.set(word), v.lazy(() => node)]),
+    }),
+  ]);
+  const start = performance.now();
+  for (const value of createMockGenerator(node).generateMany(20)) {
+    assertEquals(typeof value, "number");
+  }
+  assert(performance.now() - start < 5000);
+});
+
+test("large schemas are not taken for endless ones", () => {
+  const fields = (count: number, name: string) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, i) => [`${name}${i}`, v.string()]),
+    );
+  const wide = v.object({ a: v.lazy(() => v.object(fields(1001, "f"))) });
+  assertEquals(
+    Object.keys(createMockGenerator(wide).generate().a).length,
+    1001,
+  );
+
+  const node: Schema = v.lazy(() =>
+    v.variant("type", [
+      ...Array.from({ length: 60 }, (_, i) =>
+        v.object({
+          ...fields(20, "f"),
+          type: v.literal(`node${i}`),
+          left: node,
+          right: node,
+        }),
+      ),
+      v.object({ type: v.literal("leaf") }),
+    ]),
+  );
+  const types = createMockGenerator(node, { faker: { seed: 1 } })
+    .generateMany(50)
+    .map((value) => value.type);
+  assert(new Set(types).size > 10, "only leaves are drawn");
+});
+
+test("a getter that returned nothing is called again later", () => {
+  let target: Schema | undefined;
+  const schema = v.object({ late: v.lazy(() => target as Schema) });
+  const generator = createMockGenerator(schema);
+  assertThrows(() => generator.generate(), MockGenerationError, "schema");
+  target = v.string();
+  assertEquals(typeof generator.generate().late, "string");
 });

@@ -60,6 +60,28 @@ test("the default caps give way to a larger minimum of the schema", () => {
   assertEquals(value.set.size, 0);
 });
 
+test("defaultArrayMaxLength applies to other collections once given", () => {
+  const schema = v.object({
+    set: v.set(v.number()),
+    map: v.map(v.string(), v.number()),
+    record: v.record(v.string(), v.number()),
+  });
+  const largest = (options: MockGeneratorOptions) => {
+    const values = createMockGenerator(schema, {
+      ...options,
+      faker: { seed: 1 },
+    }).generateMany(200);
+    return [
+      Math.max(...values.map(({ set }) => set.size)),
+      Math.max(...values.map(({ map }) => map.size)),
+      Math.max(...values.map(({ record }) => Object.keys(record).length)),
+    ];
+  };
+  assertEquals(largest({}), [5, 5, 5]);
+  assertEquals(largest({ defaultArrayMaxLength: 2 }), [2, 2, 2]);
+  assertEquals(largest({ defaultArrayMaxLength: 12 }), [12, 12, 12]);
+});
+
 test("generators with other options share a schema without sharing its plans", () => {
   const schema = v.array(v.object({ text: v.string() }));
   const small = createMockGenerator(schema, {

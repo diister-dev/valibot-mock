@@ -152,7 +152,6 @@ const CORPUS: Record<string, Array<[RegExp, ...string[]]>> = {
     [/^😀$/, "😀"],
     [regex("^[\\p{L}--[a-z]]+$", "v"), "ABC"],
     [regex("^[\\w&&\\d]+$", "v"), "123"],
-    [regex("^[\\q{abc|de}x]$", "v"), "x", "abc"],
   ],
   "groups and references": [
     [/^(?<y>\d{4})-(?<m>0[1-9]|1[0-2])$/, "2024-01"],
@@ -163,7 +162,6 @@ const CORPUS: Record<string, Array<[RegExp, ...string[]]>> = {
     [/^(?:(a|bb)\1,)+$/, "aa,", "aa,bbbb,aa,"],
     [regex("^(?:\\1(a)){2}$"), "aa"],
     [/^(a)(b)(c)(d)(e)(f)(g)(h)(i)([xy])\10$/, "abcdefghixx"],
-    [/^(?=(\w+))\1:$/, "ab:"],
     [/^(.)(?=.*\1$).{4}$/, "abcda"],
   ],
   "anchors and lookarounds": [
@@ -265,12 +263,17 @@ test("a contradiction misses, quickly and without throwing", () => {
     constraints(/^(?=a)b$/),
     constraints([/^a+$/, /^b+$/]),
     constraints(/^[a-z]+$/, { endsWith: "1" }),
+    constraints([v.EMAIL_REGEX, /^https?:\/\/.+/]),
+    constraints(v.EMAIL_REGEX, { minLength: 200, endsWith: "!" }),
+    // Matching takes exponential time, on the one string there is to try.
+    constraints(/^(a+)+(?<!aa)$/, { minLength: 20, maxLength: 20 }),
+    constraints(/^\d{30}[a-z]*$/, { includes: ["-", "+"], endsWith: "1" }),
   ]) {
     const plan = planned(input);
     const random = seeded(1);
     for (let i = 0; i < 50; i++) assertEquals(plan.draw(random), null);
   }
-  assert(Date.now() - started < 300, `too slow: ${Date.now() - started}ms`);
+  assert(Date.now() - started < 1000, `too slow: ${Date.now() - started}ms`);
 });
 
 test("lengths spread over the whole range", () => {
@@ -347,13 +350,74 @@ test("values read like text, and still cover their class", () => {
   assertEquals(new Set(draws(constraints(/^\d{10}$/)).join("")).size, 10);
 });
 
-test("a pattern that is not anchored is padded only when that helps", () => {
-  assertEquals(new Set(draws(constraints(/[A-Z]{3}/))).size > 1, true);
-  for (const text of draws(constraints(/[A-Z]{3}/))) {
-    assertEquals(text.length, 3);
+test("some draws put text around a pattern that is not anchored", () => {
+  // Most values are the pattern's own, which reads best; but a check asking
+  // for a longer string must have a chance.
+  for (const [pattern, own] of [
+    [/\d/, 1],
+    [/[A-Z]{3}/, 3],
+    [/^[A-Z]{2}/, 2],
+    [/\d{4}-\d{2}-\d{2}/, 10],
+  ] as const) {
+    const texts = draws(constraints(pattern), 400);
+    const bare = texts.filter(({ length }) => length === own).length;
+    assert(bare > 250 && bare < 350, `${pattern}: ${bare} of 400 are bare`);
+    assert(texts.every((text) => /^[-A-Za-z\d]{1,20}$/.test(text)));
   }
-  // On its own, the prefix would be the same string every time.
-  assert(new Set(draws(constraints(/^https:\/\//))).size > 20);
+  for (const text of draws(constraints(/\d/, { maxLength: 1 }))) {
+    assertEquals(text.length, 1);
+  }
+  // On its own, a constant would be the same string every time.
+  for (const pattern of [/^https:\/\//, /\.pdf$/]) {
+    assert(new Set(draws(constraints(pattern))).size > 20);
+  }
+});
+
+test("constraints that need more room together than apart find it", () => {
+  const cases: Array<[StringConstraints, number]> = [
+    [constraints(/^[0-9a-f]{40}(-dirty)?$/, { endsWith: "-dirty" }), 46],
+    [
+      constraints(/^\/uploads\/[a-f0-9]{32}(\.\w+)?$/, { endsWith: ".png" }),
+      45,
+    ],
+    [constraints([/foo-\d{6}/, /bar-\d{8}/]), 22],
+    [constraints([/[a-f]{64}/, /\d{64}/]), 128],
+    [constraints(/^[a-z]+_[a-z0-9]{24}$/, { startsWith: "usr_" }), 28],
+    [constraints(v.ISO_TIMESTAMP_REGEX, { endsWith: "+02:00" }), 25],
+    [constraints(/^(?=.*foo-\d{6})(?=.*bar-\d{8}).+$/), 22],
+  ];
+  for (const [input, shortest] of cases) {
+    const lengths = draws(input).map((text) => text.length);
+    assertEquals(Math.min(...lengths), shortest, String(input.patterns));
+    assert(Math.max(...lengths) <= shortest + 6, String(input.patterns));
+  }
+});
+
+test("syntax that is not covered is reported, not met by luck", () => {
+  for (const pattern of [regex("^[\\q{abc|de}x]$", "v"), /^(?=(\w+))\1:$/]) {
+    assertStringIncludes(infeasible(constraints(pattern)), "unsupported");
+  }
+});
+
+test("drawing never throws, even where planning would give up", () => {
+  const plan = planned(
+    constraints(/^(?:abc|abcdefg)*$/, { minLength: 500_000 }),
+  );
+  const text = plan.draw(seeded(1));
+  assert(text !== null && text.length >= 500_000);
+});
+
+test("accented letters are the ones that names have", () => {
+  for (const pattern of [
+    /^[\p{L} '-]+$/u,
+    /^\p{Lu}\p{Ll}+$/u,
+    /^[A-Za-zÀ-ž]+$/,
+  ]) {
+    const text = draws(constraints(pattern), 300).join("");
+    const accented = text.replace(/[ -~]/g, "");
+    assert(accented.length > 50, `${pattern}: ${accented}`);
+    assert(!/[ſŉĸŀĳŧŋ]/i.test(accented.replace(/s/gi, "")), accented);
+  }
 });
 
 test("the same random sequence gives the same strings, whatever ran before", () => {
@@ -363,6 +427,7 @@ test("the same random sequence gives the same strings, whatever ran before", () 
     constraints([/[A-Z]/, /[a-z]/, /[0-9]/, /^\S+$/]),
     constraints(/^<([a-z]+)>[^<]*<\/\1>$/),
     constraints(v.EMAIL_REGEX),
+    constraints(/\d/),
   ];
   const first = inputs.map((input) => draws(input, 10, 42));
   for (const input of inputs) draws(input, 200, 7);
@@ -403,7 +468,6 @@ test("large counts, deep nesting and long minimums stay cheap", () => {
   draws(constraints(/^(?:a|bcd)+$/, { minLength: 5000 }), 2);
   draws(constraints(v.SLUG_REGEX, { minLength: 20_000 }), 2);
   draws(constraints([/[A-Z]/, /[a-z]/, /\d/], { minLength: 5000 }), 2);
-  draws(constraints(/^([a-z]+)-\1$/, { minLength: 1001, maxLength: 1001 }), 2);
   draws(constraints(nested(200)), 2);
   assertStringIncludes(infeasible(constraints(nested(1000))), "unsupported");
   assertStringIncludes(

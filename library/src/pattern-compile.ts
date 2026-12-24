@@ -45,8 +45,6 @@ export interface Analysis {
   readonly scopes: Map<AST.Alternative, AST.CapturingGroup[]>;
   /** The groups a backreference may stand for; none when it is always empty. */
   readonly bound: Map<AST.Backreference, AST.CapturingGroup[]>;
-  /** Backreferences to a group captured by an earlier lookahead. */
-  readonly inlined: Map<AST.Backreference, AST.CapturingGroup>;
   /** Shortest and longest match of the whole pattern. */
   readonly min: number;
   readonly max: number;
@@ -71,7 +69,6 @@ export function analyze(regex: RegExp): Analysis {
     groups: new Map(),
     scopes: new Map(),
     bound: new Map(),
-    inlined: new Map(),
     min: 0,
     max: 0,
   };
@@ -143,14 +140,6 @@ function widthsOf(
     case "Character":
       widths = node.value > 0xffff ? { min: 2, max: 2 } : { min: 1, max: 1 };
       break;
-    case "CharacterClass":
-    case "ExpressionCharacterClass":
-      // `v` classes may hold strings of any length, the empty one included.
-      widths =
-        node.type === "ExpressionCharacterClass" || node.unicodeSets
-          ? { min: /\\q/.test(node.raw) ? 0 : 1, max: node.raw.length + 2 }
-          : { min: 1, max: 2 };
-      break;
     default:
       widths = { min: 1, max: 2 };
   }
@@ -186,8 +175,9 @@ function relate(group: AST.CapturingGroup, analysis: Analysis): void {
       continue;
     }
     if (lookaround) {
-      analysis.inlined.set(reference, group);
-      continue;
+      throw new UnsupportedPattern(
+        "it repeats a group captured by a lookaround",
+      );
     }
     const known = analysis.bound.get(reference);
     if (known) known.push(group);
@@ -348,25 +338,11 @@ export class Compiler {
       }
     }
     if (optional) options.add(-1);
-    const { limit } = this.nodes;
-    const add = (length: number) => {
-      const near = clip(lengths, length, limit)[0];
-      if (near !== undefined) options.add(near);
-    };
-    // The short ones, then a spread, then what lets the group and one, two or
-    // three references make up nearly all of a long string.
-    for (let i = 0, n = lengths[0] ?? 0; i < count / 2; i++, n++) add(n);
-    for (let i = 1; i <= count / 4; i++) {
-      add(Math.floor((i * limit) / Math.floor(count / 4 + 1)));
-    }
-    const { min } = this.analysis.widths.get(scope)!;
-    const others = min - this.analysis.widths.get(group)!.min;
-    for (const copies of [2, 3, 4]) {
-      const length = Math.floor((limit - others) / copies);
-      if (length > 0) {
-        add(length);
-        add(length - 1);
-      }
+    for (let next = 0, i = 0; i < count; i++) {
+      const length = clip(lengths, next, this.nodes.limit)[0];
+      if (length === undefined) break;
+      options.add(length);
+      next = length + 1;
     }
     return [...options];
   }
@@ -447,8 +423,7 @@ export class Compiler {
     if (element.type === "Assertion") {
       return (
         element.kind === (kind === "start" ? "lookbehind" : "lookahead") &&
-        !element.negate &&
-        !this.feedsReference(element)
+        !element.negate
       );
     }
     if (element.type === "CapturingGroup" && element.references.length > 0) {
@@ -553,10 +528,7 @@ export class Compiler {
           );
         }
         this.exact = false;
-        const inlined = this.analysis.inlined.get(node);
-        return inlined
-          ? this.alternatives(inlined.alternatives, context)
-          : nodes.run([]);
+        return nodes.run([]);
       }
       case "Assertion":
         return this.assertion(node, context);
@@ -620,10 +592,10 @@ export class Compiler {
     this.exact = false;
     const ahead = node.kind === "lookahead";
     if (node.negate) return this.negated(node, ahead, context.flags);
-    if (this.feedsReference(node)) return nodes.run([]);
     if (ahead ? context.tail !== CLOSED : context.head !== CLOSED) {
       return this.alternatives(node.alternatives, context);
     }
+    const { unanchored } = this;
     const body = this.alternatives(node.alternatives, {
       start: ahead ? context.start : SURELY,
       end: ahead ? SURELY : context.end,
@@ -631,19 +603,10 @@ export class Compiler {
       tail: ahead ? FILL : CLOSED,
       flags: context.flags,
     });
+    // Only the pattern itself decides that, not what it looks around at.
+    this.unanchored = unanchored;
     if (body.lengths.length === 0) return body;
     return nodes.zeroWidth(ahead ? AHEAD : BEHIND, 0, body);
-  }
-
-  /**
-   * `(?=(x))\1` is how an atomic group is written: the reference draws `x`
-   * itself, and imposing the lookahead too would ask for the same text twice.
-   */
-  private feedsReference(node: AST.LookaroundAssertion): boolean {
-    for (const group of this.analysis.inlined.values()) {
-      if (covers(node, group)) return true;
-    }
-    return false;
   }
 
   /**
@@ -714,14 +677,6 @@ export class Compiler {
         if (wide !== EMPTY) options.push(nodes.char(wide, 2));
       }
     }
-    for (const text of named.strings) {
-      options.push(
-        nodes.sequence(
-          [...text].map((c) => this.character(c.codePointAt(0)!, flags)),
-        ),
-      );
-    }
-    if (named.strings.length > 0) this.exact = false;
     return nodes.choice(options);
   }
 }
@@ -735,25 +690,29 @@ interface Named {
   astral: boolean;
   /** Everything it accepts is printable ASCII. */
   complete: boolean;
-  /** Members of `\q{…}` that are not single characters. */
-  strings: string[];
 }
 
-const LATIN: ReadonlyArray<[number, number]> = [
-  [0xc0, 0xd6],
-  [0xd8, 0xf6],
-  [0xf8, 0x17f],
-];
+/** Letters found in actual names, among the hundreds that Latin has. */
+const COMMON = [
+  ..."ÀÁÂÃÄÅÆÇÈÉÊËÍÎÏÑÓÔÖØÙÚÛÜàáâãäåæçèéêëíîïñóôöøùúûüßœąćčęěğłńňőřśşšůűźżž",
+].map((char) => char.codePointAt(0)!);
+/** Where the scripts that {@link COMMON} speaks for end. */
+const LATIN_END = 0x24f;
 
 /** What a class spells out, as opposed to what it merely tolerates. */
 function namedCharacters(
   node: AST.CharacterSet | AST.CharacterClass | AST.ExpressionCharacterClass,
 ): Named {
-  const named: Named = { text: "", astral: false, complete: true, strings: [] };
+  const named: Named = { text: "", astral: false, complete: true };
   const codes: number[] = [];
   const addRange = (lo: number, hi: number, samples: number) => {
     if (lo < 0x20 || hi > 0x7e) named.complete = false;
-    const from = Math.max(lo, 0x80);
+    let from = Math.max(lo, 0x80);
+    const common = COMMON.filter((code) => code >= lo && code <= hi);
+    if (hi - from >= samples && common.length > 0) {
+      codes.push(...common);
+      from = Math.max(from, LATIN_END + 1);
+    }
     const count = Math.min(samples, hi - from + 1);
     for (let i = 0; i < count; i++) {
       const code =
@@ -771,7 +730,7 @@ function namedCharacters(
         break;
       case "CharacterSet":
         if (part.kind === "property" && !part.negate) {
-          for (const [lo, hi] of LATIN) addRange(lo, hi, 16);
+          codes.push(...COMMON);
         }
         if ((part.kind !== "digit" && part.kind !== "word") || part.negate) {
           named.complete = false;
@@ -791,13 +750,7 @@ function namedCharacters(
         visit(part.left);
         break;
       case "ClassStringDisjunction":
-        named.complete = false;
-        for (const { elements } of part.alternatives) {
-          const text = elements.map((c) => String.fromCodePoint(c.value));
-          if (text.length === 1) visit(elements[0]!);
-          else named.strings.push(text.join(""));
-        }
-        break;
+        throw new UnsupportedPattern("it uses \\q{…}");
       default:
         named.complete = false;
     }

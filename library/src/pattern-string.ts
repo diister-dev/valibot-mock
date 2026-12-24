@@ -17,9 +17,11 @@ import {
   FILL,
   OPEN,
 } from "./pattern-compile.ts";
-import { canvas, type Drawing } from "./pattern-draw.ts";
+import { canvas, type Drawing, FREE, PACKED, SEARCH } from "./pattern-draw.ts";
 import {
   clip,
+  contains,
+  fromPredicate,
   intersect,
   type Lengths,
   NEVER,
@@ -70,13 +72,27 @@ export type StringPlanResult = { plan: StringPlan } | { infeasible: string };
 const LONGEST = 1 << 20;
 /** Branches needing up to this much are drawn even beyond the soft maximum. */
 const LONG_BRANCH = 2048;
+/** How much further than usual a combination of constraints is looked for. */
+const STRETCH = 64;
+/** Lengths tried one by one then, and where the search goes on after that. */
+const NEAR = 12;
+const SPREAD = [0.9, 0.7, 0.5];
 /** Tries within one draw; each later one works harder than the first. */
 const TRIES = 4;
-/** Rehearsal draws, in total and per length. */
-const REHEARSALS = 48;
-const REHEARSALS_PER_LENGTH = 6;
-/** Beyond this many possible lengths, they are not tried one by one. */
-const REHEARSED_LENGTHS = 64;
+/** Share of the draws of a short unanchored pattern that get text around it. */
+const PADDED = 1 / 4;
+/** Rehearsal draws per length. */
+const REHEARSALS = 6;
+/** Lengths that suit at once, in a row, for the others to be trusted. */
+const SURE = 4;
+/**
+ * What planning may cost, however hopeless the constraints: misses for one
+ * layout, search steps, and strings the regexes themselves turn down. The
+ * last ones are few because a single one can take a backtracking regex long.
+ */
+const MISSES = 48;
+const PLANNING_WORK = 200_000;
+const REJECTIONS = 30;
 
 const PLANS = new Map<string, StringPlanResult>();
 const PLANS_LIMIT = 512;
@@ -125,8 +141,12 @@ interface Layout extends Drawing {
   /** Longest length looked at. */
   limit: number;
   exact: boolean;
+  /** Whether merging into freely drawn text mostly fails. */
+  searches: boolean;
   /** Index in `patterns` of the first literal. */
   literals: number;
+  sides: typeof OPEN | typeof FILL;
+  /** Text could go on around the pattern. */
   unanchored: boolean;
 }
 
@@ -139,6 +159,11 @@ class Planner {
   private readonly includes: readonly string[];
   private readonly analyses: Analysis[];
   private readonly checks: RegExp[];
+  private budget = canvas.spent + PLANNING_WORK;
+  /** Merged strings that a regex did not match after all. */
+  private rejections = 0;
+  /** The last of them: some patterns allow few strings, and matching is slow. */
+  private rejected: string | null = null;
 
   constructor(constraints: StringConstraints) {
     this.min = Math.max(0, Math.ceil(constraints.minLength || 0));
@@ -184,7 +209,7 @@ class Planner {
     }
 
     const needed = Math.max(this.soft, min, shortest, this.longestBranch());
-    const layout = this.layOut(this.cap(needed), Math.min(max, LONGEST));
+    const layout = this.layOut(this.cap(needed));
     if (layout) return { plan: this.finish(layout) };
     return this.explain(Math.min(LONGEST, needed));
   }
@@ -279,43 +304,109 @@ class Planner {
   }
 
   /** The first layout with a length in bounds, looking further if needed. */
-  private layOut(from: number, most: number): Layout | null {
+  private layOut(from: number): Layout | null {
+    const most = Math.min(this.max, LONGEST);
     const alone =
       this.analyses.length === 1 &&
       this.startsWith === "" &&
       this.endsWith === "" &&
       this.includes.length === 0;
     for (let limit = from; ; limit = widened(limit, from, most)) {
-      const fallbacks: Layout[] = [];
-      // A pattern that is not anchored is best drawn as if it were: free text
-      // around it only helps when it is too short or always the same.
+      const failed: Layout[] = [];
+      // A pattern that is not anchored is mostly drawn as if it were: free
+      // text around it only helps when it is too short or always the same.
       for (const sides of alone ? [OPEN, FILL] : [FILL]) {
         const layout = this.compile(limit, sides);
         layout.lengths = this.window(layout);
         if (layout.lengths.length > 0) {
           if (this.rehearse(layout) && !(sides === OPEN && isConstant(layout)))
             return layout;
-          fallbacks.push(layout);
+          failed.push(layout);
         }
         if (!layout.unanchored) break;
       }
-      // Free text may have to be more than alphanumeric. And merging works on
-      // fixed positions, which a few patterns defeat; what it would have
-      // imposed may still hold by chance.
-      for (const merges of [true, false]) {
-        for (const layout of fallbacks) {
-          layout.chars.loosen();
-          layout.merges = merges;
-          if (this.rehearse(layout)) return layout;
-        }
-      }
-      const last = fallbacks.pop();
-      if (last) {
-        last.merges = true;
-        return last;
-      }
+      if (failed.length > 0) return this.insist(failed, limit, most);
       if (limit >= most) return null;
     }
+  }
+
+  /** Finds what makes one of the layouts work, or settles for the last one. */
+  private insist(
+    failed: readonly Layout[],
+    limit: number,
+    most: number,
+  ): Layout {
+    const last = failed[failed.length - 1]!;
+    // Free text may have to be more than alphanumeric.
+    for (const layout of failed) {
+      layout.chars.loosen();
+      if (layout.unanchored && this.rehearse(layout)) return layout;
+    }
+    const longer = last.merges ? this.stretch(last, limit, most) : null;
+    if (longer) return longer;
+    // Merging works on fixed positions, which a few patterns defeat; what it
+    // would have imposed may still hold by chance.
+    for (const layout of failed) {
+      layout.merges = false;
+      if (this.rehearse(layout)) return layout;
+    }
+    last.merges = true;
+    return last;
+  }
+
+  /**
+   * The lengths tried suit each constraint, but all of them together may need
+   * more: `^\w{20}(-\w+)?$` ending with `-abc`. The next few are tried one by
+   * one, then some up to where everything fits side by side; as room is mostly
+   * all that lacks, the shortest one that suits is then found by halving.
+   */
+  private stretch(tried: Layout, limit: number, most: number): Layout | null {
+    const apart = this.shortest().reduce((sum, length) => sum + length, 0);
+    const layout = this.compile(
+      Math.min(most, limit + Math.max(STRETCH, apart)),
+      FILL,
+    );
+    layout.searches = true;
+    const all = this.common(layout.patterns, this.min, layout.limit);
+    const longer = [...members(all)].filter((n) => !contains(tried.lengths, n));
+    const random = rehearsalRandom();
+    const suits = (length: number) =>
+      [1, 2].some(
+        (round) =>
+          !this.exhausted() &&
+          this.attempt(layout, length, random, round) !== null,
+      );
+    const near = Math.min(NEAR, longer.length);
+    let high = longer.slice(0, near).findIndex(suits);
+    if (high < 0) {
+      const found = [apart, ...SPREAD.map((share) => share * layout.limit)]
+        .map((length) => longer.findIndex((n) => n >= length))
+        .find((at) => at >= near && suits(longer[at]!));
+      if (found === undefined) return null;
+      high = found;
+      for (let low = near; low < high; ) {
+        const middle = (low + high) >> 1;
+        if (suits(longer[middle]!)) high = middle;
+        else low = middle + 1;
+      }
+    }
+    const shortest = longer[high]!;
+    layout.lengths = clip(all, shortest, this.cap(shortest));
+    return layout;
+  }
+
+  private exhausted(): boolean {
+    return canvas.spent > this.budget || this.rejections > REJECTIONS;
+  }
+
+  /** The shortest string each constraint allows on its own. */
+  private shortest(): number[] {
+    return [
+      ...this.analyses.map((analysis) => analysis.min),
+      ...[this.startsWith, this.endsWith, ...this.includes].map(
+        (text) => text.length,
+      ),
+    ];
   }
 
   private compile(limit: number, sides: typeof OPEN | typeof FILL): Layout {
@@ -353,7 +444,9 @@ class Planner {
       limit,
       exact: compiler.exact && patterns.length === 1,
       merges: patterns.length > 1 || nodes.conditions > 0,
+      searches: false,
       literals: literals % patterns.length,
+      sides,
       unanchored: compiler.unanchored,
     };
   }
@@ -391,25 +484,40 @@ class Planner {
   }
 
   /**
-   * Draws a few strings ahead, always the same ones, to learn which lengths
-   * are too short for all the constraints at once. Returns whether any draw
-   * succeeded.
+   * Draws a few strings ahead, always the same ones, and leaves out the
+   * lengths for which the constraints do not hold together. Returns whether
+   * any does.
    */
   private rehearse(layout: Layout): boolean {
     if (layout.exact) return true;
     const random = rehearsalRandom();
-    let left = REHEARSALS;
+    const kept: number[] = [];
+    let last = -1;
+    let misses = 0;
+    let direct = 0;
     for (const length of members(layout.lengths)) {
-      for (let i = 0; i < REHEARSALS_PER_LENGTH; i++) {
-        if (left-- === 0) return false;
-        if (this.attempt(layout, length, random, i % TRIES, false) === null) {
-          continue;
+      if (misses === 0 && kept.length === SURE) break;
+      if (kept.length === 0 && misses >= MISSES) break;
+      if (this.exhausted()) break;
+      last = length;
+      for (let i = 0; i < REHEARSALS; i++) {
+        if (this.attempt(layout, length, random, i % TRIES) !== null) {
+          kept.push(length);
+          if (i === 0) direct++;
+          break;
         }
-        layout.lengths = clip(layout.lengths, length, layout.limit);
-        return true;
+        misses++;
       }
     }
-    return false;
+    if (kept.length === 0) return false;
+    // Those that were not tried get the benefit of the doubt.
+    const { lengths, limit } = layout;
+    layout.lengths = fromPredicate(
+      limit,
+      (n) => contains(lengths, n) && (n > last || kept.includes(n)),
+    );
+    layout.searches = layout.merges && 2 * direct < kept.length;
+    return true;
   }
 
   private attempt(
@@ -417,13 +525,12 @@ class Planner {
     length: number,
     random: () => number,
     round: number,
-    searchFirst: boolean,
   ): string | null {
     const text = canvas.draw(
       layout,
       length,
       random,
-      searchFirst || round > 0,
+      round > 1 ? PACKED : layout.searches || round > 0 ? SEARCH : FREE,
       round <= 1 ? layout.literals : 0,
     );
     return text === null || layout.exact || this.accepts(text) ? text : null;
@@ -431,8 +538,13 @@ class Planner {
 
   private accepts(text: string): boolean {
     if (text.length < this.min || text.length > this.max) return false;
+    if (text === this.rejected) return false;
     for (const check of this.checks) {
-      if (!check.test(text)) return false;
+      if (!check.test(text)) {
+        this.rejections++;
+        this.rejected = text;
+        return false;
+      }
     }
     if (!text.startsWith(this.startsWith)) return false;
     if (!text.endsWith(this.endsWith)) return false;
@@ -443,59 +555,47 @@ class Planner {
   }
 
   private finish(layout: Layout): StringPlan {
-    const { chars } = layout;
-    if (layout.exact) {
-      const { lengths } = layout;
-      return {
-        draw: (random) =>
-          canvas.draw(layout, pick(lengths, random), random, false, 0),
-      };
+    const draw = this.drawer(layout);
+    // One digit is all that `/\d/` describes, yet hardly all that is meant.
+    const { lengths, limit } = layout;
+    const longest = lengths[lengths.length - 1]!;
+    const most = Math.min(this.max, this.soft);
+    if (!layout.unanchored || layout.sides === FILL || longest >= most) {
+      return { draw };
     }
-    // Merging into freely drawn text is quicker, unless it mostly fails.
-    const searchFirst = layout.merges && this.hits(layout, false) < 4;
-    if (searchFirst && this.hits(layout, true) < 9) {
-      layout.lengths = this.feasible(layout);
-    }
-    const { lengths } = layout;
+    let padded: ((random: () => number) => string | null) | undefined;
+    const pad = () => {
+      // Drawing has gone on since the plan was made, and must not weigh in.
+      this.budget = canvas.spent + PLANNING_WORK;
+      this.rejections = 0;
+      const wider = this.compile(Math.max(limit, most), FILL);
+      const all = this.common(wider.patterns, this.min, wider.limit);
+      wider.lengths = clip(all, longest + 1, most);
+      return wider.lengths.length > 0 && this.rehearse(wider)
+        ? this.drawer(wider)
+        : draw;
+    };
     return {
-      draw: (random) => {
-        chars.trim();
-        for (let round = 0; round < TRIES; round++) {
-          const length = pick(lengths, random);
-          const text = this.attempt(layout, length, random, round, searchFirst);
-          if (text !== null) return text;
-        }
-        return null;
-      },
+      draw: (random) =>
+        random() < PADDED ? (padded ??= pad())(random) : draw(random),
     };
   }
 
-  /** How many of 12 rehearsals succeed at the first try. */
-  private hits(layout: Layout, searchFirst: boolean): number {
-    const random = rehearsalRandom();
-    let hits = 0;
-    for (let i = 0; i < 12; i++) {
-      const length = pick(layout.lengths, random);
-      if (this.attempt(layout, length, random, 0, searchFirst) !== null) hits++;
+  private drawer(layout: Layout): (random: () => number) => string | null {
+    const { chars, lengths } = layout;
+    if (layout.exact) {
+      return (random) =>
+        canvas.draw(layout, pick(lengths, random), random, FREE, 0);
     }
-    return hits;
-  }
-
-  /** The lengths for which a rehearsal succeeds, or all if none does. */
-  private feasible(layout: Layout): Lengths {
-    const random = rehearsalRandom();
-    const kept: Lengths[] = [];
-    let left = REHEARSED_LENGTHS;
-    for (const length of members(layout.lengths)) {
-      if (left-- === 0) return layout.lengths;
-      for (let round = 0; round < REHEARSALS_PER_LENGTH; round++) {
-        const text = this.attempt(layout, length, random, round % TRIES, true);
-        if (text === null) continue;
-        kept.push([length, length]);
-        break;
+    return (random) => {
+      chars.trim();
+      for (let round = 0; round < TRIES; round++) {
+        const length = pick(lengths, random);
+        const text = this.attempt(layout, length, random, round);
+        if (text !== null) return text;
       }
-    }
-    return kept.length > 0 ? union(kept) : layout.lengths;
+      return null;
+    };
   }
 }
 

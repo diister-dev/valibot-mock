@@ -20,6 +20,14 @@ import {
 
 type Random = () => number;
 
+/** The first pattern is drawn freely, and the others merged into it. */
+export const FREE = 0;
+/** Every pattern is placed where the previous ones let it. */
+export const SEARCH = 1;
+/** The same, as close to one side as possible, to leave room for the next. */
+export const PACKED = 2;
+type Mode = typeof FREE | typeof SEARCH | typeof PACKED;
+
 /** Random placements of one pattern tried before searching for one. */
 const PLACEMENTS = 4;
 /** Elementary search steps a draw may take before it counts as a miss. */
@@ -68,18 +76,19 @@ class Canvas {
   /** Search state: end positions by node and start, and work left. */
   private readonly ends = new Map<number, readonly number[]>();
   private work = 0;
+  private packed = false;
+  /** Search steps taken by all draws so far, for callers on a budget. */
+  spent = 0;
 
   /**
    * One string of `size` units, or null when the patterns could not be
-   * reconciled. `search` lays every pattern out against what the previous ones
-   * require, from the one at `first` on, instead of drawing the main one
-   * freely.
+   * reconciled. When searching, the pattern at `first` goes first.
    */
   draw(
     drawing: Drawing,
     size: number,
     random: Random,
-    search: boolean,
+    mode: Mode,
     first: number,
   ): string | null {
     this.drawing = drawing;
@@ -97,7 +106,8 @@ class Canvas {
       if (drawing.references) {
         for (let i = 0; i < size; i++) this.origins[i] = i;
       }
-      if (search && drawing.merges) {
+      this.packed = mode === PACKED;
+      if (mode !== FREE && drawing.merges) {
         this.slots.fill(ANY, 0, size);
         for (let i = 0; i < patterns.length; i++) {
           const pattern = patterns[(first + i) % patterns.length]!;
@@ -116,6 +126,7 @@ class Canvas {
       }
       return this.write();
     } finally {
+      this.spent += SEARCH_WORK - this.work;
       if (this.slots.length > KEPT_SLOTS) this.resize(256);
       if (this.ends.size > 0) this.ends.clear();
     }
@@ -319,7 +330,8 @@ class Canvas {
     if (!contains(node.lengths, to - from)) return false;
     const { references } = this.drawing;
     const pending = this.conditions.length;
-    for (let attempt = 0; attempt < PLACEMENTS; attempt++) {
+    const attempts = this.packed ? 0 : PLACEMENTS;
+    for (let attempt = 0; attempt < attempts; attempt++) {
       this.ids = this.draftSlots;
       this.links = this.draftOrigins;
       if (references) {
@@ -461,8 +473,7 @@ class Canvas {
     at: number,
     to: number,
   ): readonly number[] {
-    const room = to - at;
-    if (this.work <= 0 || room < node.shortest) return [];
+    if (this.work <= 0 || to - at < node.shortest) return [];
     switch (node.kind) {
       case RUN: {
         const run = node.ids;
@@ -471,21 +482,20 @@ class Canvas {
         }
         return [at + run.length];
       }
-      case SPAN: {
-        const ends: number[] = [];
-        const longest = Math.min(room, node.longest);
-        for (let length = 0; ; length++) {
-          if (length >= node.shortest) ends.push(at + length);
-          if (length === longest || !this.accepts(at + length, node.id)) break;
-        }
-        return ends;
-      }
+      case SPAN:
+        return this.spanEnds(node, [at], to);
       case SEQUENCE:
         return this.stages(node, at, to).pop()!;
       case CHOICE:
-        return merged(node.kids.map((kid) => this.endsOf(kid, at, to)));
+        return this.union(
+          node.kids.map((kid) => this.endsOf(kid, at, to)),
+          to,
+        );
       case REPEAT:
-        return merged(this.stages(node, at, to).slice(node.min));
+        if (isFree(node, to - at)) {
+          return this.reached(node, at, to).slice(node.min);
+        }
+        return this.union(this.stages(node, at, to).slice(node.min), to);
       case CAPTURE:
         return this.endsOf(node.kids[0]!, at, to).filter((end) =>
           contains(node.lengths, end - at),
@@ -493,6 +503,76 @@ class Canvas {
       default:
         return [at + node.shortest];
     }
+  }
+
+  /** Where `node` may end from any of the increasing `starts`. */
+  private endsFrom(
+    node: PatternNode,
+    starts: readonly number[],
+    to: number,
+  ): readonly number[] {
+    if (node.kind === SPAN) return this.spanEnds(node, starts, to);
+    return this.union(
+      starts.map((start) => this.endsOf(node, start, to)),
+      to,
+    );
+  }
+
+  /** The same for a SPAN, in one pass however long it is. */
+  private spanEnds(
+    node: PatternNode,
+    starts: readonly number[],
+    to: number,
+  ): readonly number[] {
+    const { id, shortest, longest } = node;
+    const ends: number[] = [];
+    /** End of the units known to be accepted, and next end to report. */
+    let accepted = 0;
+    let next = 0;
+    for (const start of starts) {
+      const last = Math.min(to, start + longest);
+      if (accepted < start) accepted = start;
+      while (accepted < last && this.accepts(accepted, id)) accepted++;
+      const top = Math.min(accepted, last);
+      for (next = Math.max(next, start + shortest); next <= top; next++) {
+        ends.push(next);
+      }
+    }
+    return ends;
+  }
+
+  /** The union of increasing lists of positions up to `to`, in order. */
+  private union(
+    lists: ReadonlyArray<readonly number[]>,
+    to: number,
+  ): readonly number[] {
+    const filled = lists.filter((list) => list.length > 0);
+    if (filled.length <= 1) return filled[0] ?? [];
+    const marks = new Uint8Array(to + 1);
+    this.work -= to >> 3;
+    for (const list of filled) {
+      this.work -= list.length;
+      for (const position of list) marks[position] = 1;
+    }
+    return positionsIn(marks);
+  }
+
+  /** Where copies of a repeated element may start or end, in any number. */
+  private reached(
+    node: PatternNode,
+    at: number,
+    to: number,
+  ): readonly number[] {
+    const marks = new Uint8Array(to + 1);
+    marks[at] = 1;
+    this.work -= to >> 3;
+    for (let start = at; start < to && this.work > 0; start++) {
+      if (marks[start] === 0) continue;
+      const ends = this.endsOf(node.kids[0]!, start, to);
+      this.work -= ends.length;
+      for (const end of ends) marks[end] = 1;
+    }
+    return positionsIn(marks);
   }
 
   /** Positions reachable after each kid of a sequence, or copy of a repeat. */
@@ -506,16 +586,39 @@ class Canvas {
     const count = repeat ? Math.min(node.max, to - at) : node.kids.length;
     for (let i = 0; i < count; i++) {
       const before = stages[i]!;
-      this.work -= before.length;
       if (before.length === 0 || this.work <= 0) {
         if (repeat) break;
         stages.push([]);
         continue;
       }
       const kid = repeat ? node.kids[0]! : node.kids[i]!;
-      stages.push(merged(before.map((from) => this.endsOf(kid, from, to))));
+      stages.push(this.endsFrom(kid, before, to));
     }
     return stages;
+  }
+
+  /** Those of the increasing `starts` from which `node` may end at `end`. */
+  private startsTo(
+    node: PatternNode,
+    starts: readonly number[],
+    end: number,
+    to: number,
+  ): readonly number[] {
+    if (node.kind !== SPAN) {
+      return starts.filter((start) => {
+        const ends = this.endsOf(node, start, to);
+        this.work -= ends.length >> 3;
+        return ends.includes(end);
+      });
+    }
+    let first = end;
+    while (first > starts[0]! && this.accepts(first - 1, node.id)) first--;
+    return starts.filter(
+      (start) =>
+        start >= first &&
+        end - start >= node.shortest &&
+        end - start <= node.longest,
+    );
   }
 
   /** Lays `node` out from `at` to exactly `end`, which `endsOf` includes. */
@@ -563,31 +666,51 @@ class Canvas {
     end: number,
     to: number,
   ): boolean {
-    const stages = this.stages(node, at, to);
     const repeat = node.kind === REPEAT;
-    let last = stages.length - 1;
-    if (repeat) {
-      const counts: number[] = [];
-      for (let i = node.min; i < stages.length; i++) {
-        if (stages[i]!.includes(end)) counts.push(i);
+    const places = [end];
+    if (repeat && isFree(node, to - at)) {
+      const reached = this.reached(node, at, to);
+      while (places[0]! > at) {
+        const before = reached.filter((place) => place < places[0]!);
+        if (!this.precede(places, node.kids[0]!, before, to)) return false;
       }
-      if (counts.length === 0) return false;
-      last = this.oneOf(counts);
+    } else {
+      const stages = this.stages(node, at, to);
+      let last = stages.length - 1;
+      if (repeat) {
+        const counts: number[] = [];
+        for (let i = node.min; i < stages.length; i++) {
+          if (stages[i]!.includes(end)) counts.push(i);
+        }
+        if (counts.length === 0) return false;
+        last = this.oneOf(counts);
+      }
+      for (let i = last - 1; i >= 0; i--) {
+        const kid = repeat ? node.kids[0]! : node.kids[i]!;
+        if (!this.precede(places, kid, stages[i]!, to)) return false;
+      }
     }
-    const places: number[] = new Array(last + 1);
-    places[last] = end;
-    for (let i = last - 1; i >= 0; i--) {
-      const kid = repeat ? node.kids[0]! : node.kids[i]!;
-      const starts = stages[i]!.filter((start) =>
-        this.endsOf(kid, start, to).includes(places[i + 1]!),
-      );
-      if (starts.length === 0) return false;
-      places[i] = this.oneOf(starts);
-    }
-    for (let i = 0; i < last; i++) {
+    for (let i = 0; i + 1 < places.length; i++) {
       const kid = repeat ? node.kids[0]! : node.kids[i]!;
       if (!this.fit(kid, places[i]!, places[i + 1]!, to)) return false;
     }
+    return true;
+  }
+
+  /** Puts before `places` one of the `starts` from which `node` leads there. */
+  private precede(
+    places: number[],
+    node: PatternNode,
+    starts: readonly number[],
+    to: number,
+  ): boolean {
+    const options = this.startsTo(node, starts, places[0]!, to);
+    if (options.length === 0) return false;
+    places.unshift(
+      this.packed
+        ? options[this.random() < 0.5 ? 0 : options.length - 1]!
+        : this.oneOf(options),
+    );
     return true;
   }
 
@@ -598,11 +721,14 @@ class Canvas {
   }
 }
 
-/** The union of increasing lists. */
-function merged(lists: ReadonlyArray<readonly number[]>): readonly number[] {
-  const filled = lists.filter((list) => list.length > 0);
-  if (filled.length <= 1) return filled[0] ?? [];
-  return [...new Set(filled.flat())].sort((a, b) => a - b);
+/** Whether the number of copies never matters within `room` units. */
+const isFree = (node: PatternNode, room: number): boolean =>
+  node.min <= 1 && node.max >= room;
+
+function positionsIn(marks: Uint8Array): readonly number[] {
+  const positions: number[] = [];
+  for (let i = 0; i < marks.length; i++) if (marks[i] === 1) positions.push(i);
+  return positions;
 }
 
 export const canvas = new Canvas();

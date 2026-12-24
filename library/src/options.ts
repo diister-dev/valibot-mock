@@ -18,6 +18,7 @@ export interface ResolvedOptions {
 export interface Sizes {
   defaultStringMaxLength: number;
   defaultArrayMaxLength: number;
+  defaultCollectionMaxSize: number;
   maxRegexAttempts: number;
 }
 
@@ -32,6 +33,9 @@ export function resolveOptions(options: MockGeneratorOptions): ResolvedOptions {
   };
 }
 
+/** Largest free size of a set, a map or a record when no option tells. */
+const COLLECTION_SIZE = 5;
+
 export function resolveSizes(options: MockGeneratorOptions): Sizes {
   return {
     defaultStringMaxLength: readSize(
@@ -43,6 +47,12 @@ export function resolveSizes(options: MockGeneratorOptions): Sizes {
       "defaultArrayMaxLength",
       options.defaultArrayMaxLength,
       10,
+    ),
+    // The entries of these are costlier, and told apart one by one.
+    defaultCollectionMaxSize: readSize(
+      "defaultArrayMaxLength",
+      options.defaultArrayMaxLength,
+      COLLECTION_SIZE,
     ),
     maxRegexAttempts: readAttempts(
       "maxRegexAttempts",

@@ -1,5 +1,6 @@
 import { TAIL } from "./pattern-chars.ts";
 import {
+  bounded,
   clip,
   complementary,
   contains,
@@ -339,9 +340,7 @@ export class NodeBuilder {
         pairs.push(from, to);
       }
       if (joined) break;
-      if (pairs.length > 40_000) {
-        throw new UnsupportedPattern("its possible lengths are too scattered");
-      }
+      bounded(pairs);
     }
     return pairs;
   }
@@ -401,6 +400,6 @@ export class NodeBuilder {
     node.base = lo;
     node.extras = extras;
     node.fewest = fewest;
-    return fromPredicate(limit, (n) => reachable[n] === 1);
+    return bounded(fromPredicate(limit, (n) => reachable[n] === 1));
   }
 }

@@ -53,7 +53,7 @@ const FAILURES: Record<string, Failure> = {
     schema: v.union([v.never(), v.picklist([])]),
     message: "none of its 2 options",
     cause:
-      'Cannot generate a value of type "never" at "a": never accepts no value',
+      'Cannot generate a value at "a" (schema type "never"): never accepts no value',
   },
   "refused empty value": {
     schema: v.nonNullable(v.null()),
@@ -248,4 +248,26 @@ test("no failure prints anything", () => {
     Object.assign(console, original);
   }
   assertEquals(printed, []);
+});
+
+test("a branch that is hard to draw does not vanish over time", () => {
+  // One string in 50 suits: 50 attempts fail about once in 3 times.
+  const rare = v.pipe(
+    v.string(),
+    v.check((text) => {
+      let hash = 7;
+      for (const char of text) hash = (hash * 31 + char.charCodeAt(0)) % 9973;
+      return hash % 50 === 0;
+    }),
+  );
+  const generator = createMockGenerator(
+    v.object({ one: v.optional(rare), many: v.array(rare) }),
+    { faker: { seed: 1 }, maxAttempts: 50 },
+  );
+  generator.generateMany(1000);
+  const later = generator.generateMany(200);
+  const present = later.filter((value) => "one" in value).length;
+  assert(present > 20, `${present} of 200`);
+  const filled = later.filter((value) => value.many.length > 0).length;
+  assert(filled > 20, `${filled} of 200`);
 });

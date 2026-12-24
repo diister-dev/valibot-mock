@@ -16,6 +16,12 @@ export const ZERO: Lengths = [0, 0];
 
 const MAX_INTERVALS = 20_000;
 
+/** Refuses a set too large to be combined with others. */
+export function bounded(set: Lengths): Lengths {
+  if (set.length <= 2 * MAX_INTERVALS) return set;
+  throw new UnsupportedPattern("its possible lengths are too scattered");
+}
+
 /** Sorts and merges intervals given as pairs. Consumes `pairs`. */
 function normalize(pairs: Array<[number, number]>): Lengths {
   if (pairs.length === 0) return NEVER;
@@ -29,10 +35,7 @@ function normalize(pairs: Array<[number, number]>): Lengths {
       out.push(lo, hi);
     }
   }
-  if (out.length > 2 * MAX_INTERVALS) {
-    throw new UnsupportedPattern("its possible lengths are too scattered");
-  }
-  return out;
+  return bounded(out);
 }
 
 export function union(sets: readonly Lengths[]): Lengths {
@@ -78,7 +81,7 @@ function denseSum(a: Lengths, b: Lengths, limit: number): Lengths {
     }
   }
   let depth = 0;
-  return fromPredicate(limit, (n) => (depth += edges[n]!) > 0);
+  return bounded(fromPredicate(limit, (n) => (depth += edges[n]!) > 0));
 }
 
 /** The lengths `0..limit` accepted by `keep`, which is called in order. */
@@ -95,9 +98,6 @@ export function fromPredicate(
     open = kept;
   }
   if (open) out.push(limit);
-  if (out.length > 2 * MAX_INTERVALS) {
-    throw new UnsupportedPattern("its possible lengths are too scattered");
-  }
   return out;
 }
 

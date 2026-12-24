@@ -9,11 +9,12 @@ import {
   listed,
   oneOf,
   type Pipe,
-  type PipeItem,
   planInput,
+  readBounds,
   typeOf,
 } from "./leaf-pipe.ts";
 import { intBetween, type Random } from "./random.ts";
+import type { PipeItem } from "./schema.ts";
 
 /** Draws of one value before giving up, when draws have to be checked. */
 const ATTEMPTS = 100;
@@ -127,9 +128,46 @@ export function numberLeaf(pipe: Pipe): Leaf<number> {
       pipe,
     );
   }
-  return planInput(withLaterBounds(pipe), (items, certain) =>
-    planNumber(items, certain, pipe),
+  return readable(pipe, [INTEGER, NATURAL], (hinted) =>
+    planInput(hinted, (items, certain) => planNumber(items, certain, pipe)),
   );
+}
+
+const INTEGER: PipeItem = { kind: "validation", type: "integer" };
+const NATURAL: PipeItem = {
+  kind: "validation",
+  type: "min_value",
+  requirement: 0,
+};
+
+/**
+ * Plans the input, adding `hints` one after the other for as long as what it
+ * is written as does not suit: `pipe(number(), toString(), digits())`.
+ */
+function readable<T>(
+  pipe: Pipe,
+  hints: readonly PipeItem[],
+  plan: (hinted: Pipe) => Leaf<T>,
+): Leaf<T> {
+  let hinted = withLaterBounds(pipe);
+  const usual = plan(hinted);
+  if (!pipe.change || typeOf(pipe.change) !== "to_string") return usual;
+  const { min, max } = readBounds(pipe.rest, ["length"]);
+  const digits: PipeItem[] = [];
+  // A number of so many digits lies between two powers of ten.
+  if (min > 1 && min < 16) {
+    digits.push({ ...NATURAL, requirement: 10 ** (min - 1) });
+  }
+  if (max < 16) {
+    digits.push({ ...NATURAL, type: "max_value", requirement: 10 ** max - 1 });
+  }
+  let leaf = usual;
+  for (const hint of [...hints.map((one) => [one]), digits]) {
+    if (leaf.impossible === undefined && !leaf.doubtful) return leaf;
+    hinted = { ...hinted, input: [...hinted.input, ...hint] };
+    leaf = plan(hinted);
+  }
+  return leaf.impossible === undefined && !leaf.doubtful ? leaf : usual;
 }
 
 /** Bounds that mean the same to a number, a bigint and an instant. */
@@ -147,7 +185,7 @@ function withLaterBounds(pipe: Pipe): Pipe {
   }
   const hints = rest.filter((item) => ORDERS.has(item.type));
   // Only an integer converts to a bigint.
-  if (type === "to_bigint") hints.push({ kind: "validation", type: "integer" });
+  if (type === "to_bigint") hints.push(INTEGER);
   return hints.length === 0 ? pipe : { ...pipe, input: [...input, ...hints] };
 }
 
@@ -179,40 +217,61 @@ function planNumber(
       ? drawFrom([() => ({ draw })], pipe, ATTEMPTS, "number")
       : { proven: pipe.known, draw };
 
-  const step = commonMultiple(steps);
-  const usual = Math.max(USUAL, 10 * (step ?? Math.max(0, ...steps)));
+  const largest = Math.max(0, ...steps);
+  const common = commonMultiple(steps);
+  // The least absolute value the bounds allow, past which doubles are sparse.
+  const nearest = Math.max(limits.min ?? 0, -(limits.max ?? 0), 0);
+  const usual = Math.max(
+    USUAL,
+    steps.length === 0 ? 0 : 10 * exactStep(common ?? largest, nearest),
+  );
   const [low, high] = fitWindow(-usual, usual, limits.min, limits.max);
   if (steps.length === 0) {
     return finish((random) => floatBetween(random, low, high));
   }
-  const first = step === null ? 0 : Math.ceil(low / step);
-  const last = step === null ? 0 : Math.floor(high / step);
-  const exact =
-    step === 1 || largestFactor(step ?? 1) >= Math.max(-first, last);
-  if (step === null || !exact) {
-    const values = exactMultiples(Math.max(...steps), low, high);
-    return oneOf(values, pipe);
+  const furthest = Math.max(-low, high);
+  if (
+    common === null ||
+    (largestFactor(common) < LISTED && exactStep(common, furthest) !== common)
+  ) {
+    return oneOf(
+      exactMultiples(largest, low, high),
+      pipe,
+      `no exact multiple of ${largest} lies between ${low} and ${high}`,
+    );
   }
+  let step = exactStep(common, furthest);
+  // The bounds may lie on both sides of a change of precision.
+  const between = Math.ceil(low / step) > Math.floor(high / step);
+  if (between) step = exactStep(common, nearest);
+  const first = Math.ceil(low / step);
+  const last = Math.floor(high / step);
   if (first > last) {
     return impossible(
       `no ${integer ? "integer" : "multiple"} lies between ${low} and ${high}`,
     );
   }
-  if (last - first < LISTED && hasHoles(items)) {
+  if (last - first < LISTED && (between || hasHoles(items))) {
     const values = Array.from(
       { length: last - first + 1 },
       (_, i) => (first + i) * step,
     );
     return oneOf(values, pipe);
   }
-  if (last - first > Number.MAX_SAFE_INTEGER) {
-    return finish((random) => {
-      const value = Math.floor(floatBetween(random, first, last)) * step;
-      return value < low ? low : value;
-    });
-  }
   // `+ 0` turns -0 into 0.
   return finish((random) => intBetween(random, first, last) * step + 0);
+}
+
+/**
+ * The smallest doubling of `step` whose multiples are all exact as far as
+ * `furthest`: doubles grow further apart, and between two of those that are
+ * 128 apart only some are multiples of 3.
+ */
+function exactStep(step: number, furthest: number): number {
+  const factor = largestFactor(step);
+  let exact = step;
+  while (factor * exact < furthest) exact *= 2;
+  return exact;
 }
 
 /** The largest odd factor by which `step` multiplies without rounding. */
@@ -286,8 +345,8 @@ export function bigintLeaf(pipe: Pipe): Leaf<bigint> {
       pipe,
     );
   }
-  return planInput(withLaterBounds(pipe), (items, certain) =>
-    planBigint(items, certain, pipe),
+  return readable(pipe, [NATURAL], (hinted) =>
+    planInput(hinted, (items, certain) => planBigint(items, certain, pipe)),
   );
 }
 
@@ -363,6 +422,24 @@ export function referenceTime(faker: Faker): number {
   return faker.defaultRefDate().getTime();
 }
 
+/**
+ * The end of a usual range of values, `span` wide, that is closest to `now`
+ * while the whole range lies between `first` and `last`.
+ */
+export function latest(
+  now: number,
+  span: number,
+  first: number,
+  last: number,
+): number {
+  return Math.min(last, Math.max(first + span, now));
+}
+
+/** {@link referenceTime}, with a year before it that a Date can hold. */
+export function latestInstant(faker: Faker): number {
+  return latest(referenceTime(faker), YEAR, -LAST_INSTANT, LAST_INSTANT);
+}
+
 const instantBound = (
   requirement: unknown,
   sign: 1 | -1,
@@ -411,13 +488,13 @@ function planDate(
   let draw: Draw<Date>;
   if (min === undefined && max === undefined) {
     draw = (random, faker) =>
-      new Date(referenceTime(faker) - Math.floor(random() * YEAR));
+      new Date(latestInstant(faker) - Math.floor(random() * YEAR));
   } else {
     draw = (random, faker) => {
       let low = min;
       let high = max;
       if (low === undefined || high === undefined) {
-        const now = referenceTime(faker);
+        const now = latestInstant(faker);
         [low, high] = fitWindow(now - YEAR, now, min, max);
       }
       return new Date(

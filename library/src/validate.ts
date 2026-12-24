@@ -1,13 +1,15 @@
 /** Parses values, and keeps what the parse says about them. */
 import * as v from "valibot";
-import type { AnySchema } from "./schema.ts";
-import type { State } from "./state.ts";
+import { messageOf } from "./errors.ts";
+import { HOLDS_OBJECTS, isIdentity } from "./identity.ts";
+import { type AnySchema, layoutOf, reaches } from "./schema.ts";
+import { isPlainObject, type State } from "./state.ts";
 
 /**
  * Whether the schema accepts a value. The output, or the refusal, is left in
- * the state.
+ * the state. `last` tells that the value will not be parsed again.
  */
-export type Check = (state: State, value: unknown) => boolean;
+export type Check = (state: State, value: unknown, last?: boolean) => boolean;
 
 /** Why a value was refused: valibot's issues, or what the parse threw. */
 export type Refusal =
@@ -16,15 +18,48 @@ export type Refusal =
   | null;
 
 export function createCheck(schema: AnySchema): Check {
-  return schema.fallback === undefined
-    ? (state, value) => check(schema, state, value)
-    : checkBehindFallback(schema);
+  const parse = schema.fallback === undefined ? parseWith : behindFallback();
+  let copies: boolean | undefined;
+  return (state, value, last) => {
+    if (typeof value !== "object" || value === null || last) {
+      return parse(schema, state, value, value);
+    }
+    // A transformation may move the date it is given: the parse of the root
+    // would then move it twice.
+    copies ??= !isIdentity(schema) && mayHoldDates(schema);
+    return parse(schema, state, value, copies ? copyDates(value) : value);
+  };
 }
 
-function check(schema: AnySchema, state: State, value: unknown): boolean {
+function mayHoldDates(schema: AnySchema): boolean {
+  const holds = (one: AnySchema) => HOLDS_OBJECTS.has(layoutOf(one).head.type);
+  return holds(schema) || reaches(schema, holds);
+}
+
+/** The same value with dates of its own. Instances of classes are shared. */
+function copyDates(value: unknown): unknown {
+  if (value instanceof Date) return new Date(value);
+  if (Array.isArray(value)) return value.map(copyDates);
+  if (value instanceof Set) return new Set([...value].map(copyDates));
+  if (value instanceof Map) {
+    return new Map([...value].map(copyDates) as [unknown, unknown][]);
+  }
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(copyDates) as [string, unknown][],
+  );
+}
+
+/** Parses `input`, which stands for `value`. */
+function parseWith(
+  schema: AnySchema,
+  state: State,
+  value: unknown,
+  input: unknown,
+): boolean {
   let parsed: v.SafeParseResult<v.GenericSchema>;
   try {
-    parsed = v.safeParse(schema, value);
+    parsed = v.safeParse(schema, input);
   } catch (error) {
     // Code of the user's, in a check or a transformation. Another value may
     // suit it better.
@@ -41,22 +76,33 @@ function check(schema: AnySchema, state: State, value: unknown): boolean {
   return true;
 }
 
+/** Whether a schema accepts a value, whatever it does with it. */
+export function accepts(schema: AnySchema, value: unknown): boolean {
+  try {
+    return v.safeParse(schema, value).success;
+  } catch {
+    // The user's code, given a value it does not expect.
+    return false;
+  }
+}
+
 /**
  * A schema with a fallback accepts anything, by returning the fallback. The
  * parse is run with one that tells when it is used.
  */
-function checkBehindFallback(schema: AnySchema): Check {
+function behindFallback(): typeof parseWith {
   let issues: v.BaseIssue<unknown>[] | undefined;
-  const probe = Object.create(schema, {
-    fallback: {
-      value: (dataset: { issues: v.BaseIssue<unknown>[] }) => {
-        issues = dataset.issues;
+  let probe: AnySchema;
+  return (schema, state, value, input) => {
+    probe ??= Object.create(schema, {
+      fallback: {
+        value: (dataset: { issues: v.BaseIssue<unknown>[] }) => {
+          issues = dataset.issues;
+        },
       },
-    },
-  });
-  return (state, value) => {
+    });
     issues = undefined;
-    if (!check(probe, state, value)) return false;
+    if (!parseWith(probe, state, value, input)) return false;
     if (issues === undefined) return true;
     state.refusal = { issues };
     return false;
@@ -82,8 +128,4 @@ export function reasonsOf(refusal: Refusal): string {
 
 export function causeOf(refusal: Refusal): unknown {
   return refusal !== null && "error" in refusal ? refusal.error : undefined;
-}
-
-export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

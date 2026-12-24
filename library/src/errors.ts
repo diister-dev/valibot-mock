@@ -34,3 +34,20 @@ export class MockGenerationError extends Error {
     this.pattern = details.pattern;
   }
 }
+
+/** The text of anything thrown. */
+export function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The error of a node that has no value, worded the same everywhere. */
+export function cannotGenerate(
+  reason: string,
+  details: MockGenerationErrorDetails,
+): MockGenerationError {
+  const { path, schemaType } = details;
+  return new MockGenerationError(
+    `Cannot generate a value at "${path}" (schema type "${schemaType}"): ${reason}`,
+    details,
+  );
+}

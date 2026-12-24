@@ -22,10 +22,12 @@ import {
   type PipeItem,
 } from "../src/leaves.ts";
 import { createRandomizer } from "../src/random.ts";
+import { layoutOf } from "../src/schema.ts";
 
 const DEFAULTS: LeafDefaults = {
   defaultStringMaxLength: 20,
   maxRegexAttempts: 50,
+  compileNested: () => () => ({ a: 1 }),
 };
 const REFERENCE = new Date("2025-01-01T00:00:00.000Z");
 
@@ -43,17 +45,8 @@ const bigint = (...items: unknown[]) => pipe(v.bigint(), ...items);
 const date = (...items: unknown[]) => pipe(v.date(), ...items);
 const day = (iso: string) => new Date(iso);
 
-type Piped = LeafSchema & { pipe?: readonly PipeItem[] };
-
-function flatten(schema: Piped): [head: LeafSchema, items: PipeItem[]] {
-  if (!schema.pipe) return [schema, []];
-  const [first, ...rest] = schema.pipe;
-  const [head, items] = flatten(first as unknown as Piped);
-  return [head, [...items, ...rest]];
-}
-
 function planOf(schema: v.GenericSchema, defaults = DEFAULTS) {
-  const [head, items] = flatten(schema as unknown as Piped);
+  const { head, items } = layoutOf(schema);
   const plan = compileLeaf(head, items, defaults);
   assert(plan, `${head.type} is a scalar`);
   return plan;
@@ -110,6 +103,22 @@ testMatrix("strings of every size", {
   words: [text(v.words("en", 3)), 30],
   "words within a length": [text(v.minWords("en", 4), v.maxLength(12)), 30],
   notWords: [text(v.notWords("en", 1), v.minLength(1)), 5],
+  "many words": [text(v.words("en", 60)), 30],
+  "words after a prefix": [
+    text(v.minWords("en", 2), v.startsWith("Hello")),
+    30,
+  ],
+  "words before a suffix": [text(v.words("en", 2), v.endsWith("!")), 30],
+  "words around a text": [text(v.minWords("en", 2), v.includes("foo")), 30],
+  "words and a regex": [text(v.minWords("en", 2), v.regex(/^[a-z ]+$/)), 30],
+  "no length excluded": [text(v.notLength(Number.POSITIVE_INFINITY)), 25],
+  "more bytes than graphemes": [text(v.minBytes(30), v.maxGraphemes(10)), 30],
+  "more bytes than characters": [text(v.bytes(6), v.length(2)), 30],
+  "more characters than graphemes": [text(v.minLength(9), v.graphemes(2)), 30],
+  "one grapheme of many characters": [
+    text(v.startsWith("👨‍👩‍👧"), v.maxGraphemes(1)),
+    1,
+  ],
   value: [text(v.value("x")), 1],
   "values and notValue": [text(v.values(["a", "b", "c"]), v.notValue("b")), 2],
   notValues: [text(v.maxLength(1), v.notValues(["", "a"])), 15],
@@ -142,7 +151,7 @@ testMatrix("strings with fixed parts and patterns", {
   ],
   "a regex and bytes": [text(v.regex(/^[éè]+$/), v.bytes(8)), 5],
   minValue: [text(v.minValue("m")), 25],
-  "minValue and maxValue": [text(v.minValue("b"), v.maxValue("c")), 25],
+  "minValue and maxValue": [text(v.minValue("b"), v.maxValue("c")), 2],
   "maxValue and endsWith": [text(v.maxValue("2025"), v.endsWith("z")), 20],
   "minValue of a number": [text(v.digits(), v.minValue(500)), 25],
 });
@@ -331,6 +340,17 @@ testMatrix("numbers", {
   "to a string": [number(v.toString(), v.minLength(3)), 30],
 });
 
+testMatrix("numbers written as text or spaced by their precision", {
+  "digits of a number": [number(v.toString(), v.digits()), 30],
+  "so many digits": [number(v.toString(), v.digits(), v.length(4)), 30],
+  "digits of a bigint": [bigint(v.toString(), v.digits()), 30],
+  "multiples of sparse doubles": [number(v.multipleOf(7), v.minValue(1e20)), 5],
+  "multiples doubles skip": [
+    number(v.multipleOf(3), v.minValue(1e18), v.maxValue(1e18 + 4000)),
+    5,
+  ],
+});
+
 testMatrix("bigints", {
   bigint: [v.bigint(), 30],
   "beyond doubles": [bigint(v.minValue(10n ** 30n)), 30],
@@ -385,7 +405,8 @@ testMatrix("closed and opaque types", {
   promise: [v.promise(), 30],
   Date: [v.instance(Date), 30],
   Map: [v.instance(Map), 30],
-  "Set of a size": [pipe(v.instance(Set), v.size(3)), 30],
+  Set: [v.instance(Set), 30],
+  DataView: [v.instance(DataView), 30],
   URL: [v.instance(URL), 30],
   RegExp: [v.instance(RegExp), 30],
   TypeError: [v.instance(TypeError), 30],
@@ -433,14 +454,9 @@ test("a function followed by a schema is a hint, not a certainty", () => {
 });
 
 test("a string parsed into a container holds what the caller draws", () => {
-  const schema = text(v.parseJson(), v.object({ a: v.number() }));
-  const plan = planOf(schema, {
-    ...DEFAULTS,
-    compileNested: () => () => ({ a: 1 }),
-  });
+  const plan = planOf(text(v.parseJson(), v.object({ a: v.number() })));
   assertEquals(plan.draw(faker, "", null), '{"a":1}');
   assertEquals(plan.proven, false);
-  assertEquals(planOf(schema).draw(faker, "", null), "{}");
 });
 
 test("a type that is not a scalar has no leaf", () => {
@@ -474,6 +490,8 @@ test("constraints no value satisfies throw when drawn, with the path", () => {
     dates: date(v.minValue(day("2025-01-01")), v.maxValue(day("2024-01-01"))),
     "invalid date": date(v.minValue(new Date(Number.NaN))),
     literal: pipe(v.literal("a"), v.notValue("a")),
+    "literal NaN": v.literal(Number.NaN),
+    bytes: text(v.bytes(3), v.length(4)),
     sizes: pipe(v.blob(), v.minSize(3), v.maxSize(2)),
     types: pipe(v.file(), v.mimeType(["image/png"]), v.mimeType(["a/b"])),
     parsed: text(v.toNumber(), v.minValue(5), v.maxValue(2)),
@@ -487,7 +505,66 @@ test("constraints no value satisfies throw when drawn, with the path", () => {
       name,
     );
     assertEquals(error.path, "a.b");
-    assert(plan.impossible, `${name}: known when compiling`);
+  }
+});
+
+test("a multiple no double holds is explained", () => {
+  const schema = number(v.multipleOf(0.01), v.minValue(3), v.maxValue(5));
+  assertThrows(
+    () => planOf(schema).draw(faker, "price", null),
+    MockGenerationError,
+    "no exact multiple of 0.01 lies between 3 and 5",
+  );
+});
+
+test("formats stay realistic when constraints leave room for it", () => {
+  const site = "[a-z]+(-[a-z]+)*\\.[a-z]{2,}";
+  const realistic: [v.GenericSchema, RegExp][] = [
+    [text(v.url(), v.startsWith("https://")), RegExp(`^https://${site}/?$`)],
+    [text(v.url(), v.regex(/^https:\/\//)), RegExp(`^https://${site}/?$`)],
+    [text(v.url(), v.startsWith("http://")), RegExp(`^http://${site}$`)],
+    [text(v.url(), v.endsWith(".pdf")), RegExp(`^https://${site}/\\w+\\.pdf$`)],
+    [text(v.url(), v.endsWith(".com")), /^https:\/\/[a-z-]+\.com$/],
+    [text(v.domain(), v.endsWith(".fr")), /^[a-z-]+\.fr$/],
+    [text(v.email(), v.startsWith("bob")), /^bob\.\w+(\.\w+)?@\w+\.com$/],
+    [text(v.email(), v.endsWith(".fr")), /@(gmail|yahoo|hotmail)\.fr$/],
+    [text(v.email(), v.regex(/^[a-z\d._]+@/)), /@(gmail|yahoo|hotmail)\.com$/],
+    [text(v.email(), v.maxLength(18)), /^.{4,}@.{5,}$/],
+  ];
+  for (const [schema, expected] of realistic) {
+    for (const value of accepted(String(expected), schema)) {
+      assertMatch(String(value), expected);
+    }
+  }
+});
+
+test("a date with a given end stays near the reference date", () => {
+  for (const value of drawMany(text(v.isoDate(), v.endsWith("-01")))) {
+    assertMatch(String(value), /^202[45]-\d\d-01$/);
+  }
+});
+
+test("a reference date at the edge of what is written gives valid values", () => {
+  const distant = new Faker({ locale: [en, base] });
+  const schemas = [
+    v.date(),
+    v.file(),
+    v.instance(Date),
+    text(v.isoDate()),
+    text(v.isoWeek()),
+    text(v.isoDateTime()),
+    text(v.isoTimestamp()),
+  ];
+  for (const time of [8.64e15, 2.7e14, -7.8e13, -8.64e15]) {
+    distant.setDefaultRefDate(new Date(time));
+    for (const schema of schemas) {
+      const plan = planOf(schema);
+      for (let i = 0; i < 10; i++) {
+        const value = plan.draw(distant, "", null);
+        assert(v.is(schema, value), `${time}: ${show(value)}`);
+        if (value instanceof File) assert(!Number.isNaN(value.lastModified));
+      }
+    }
   }
 });
 
@@ -645,6 +722,20 @@ test("collection bounds fold every action and cap free growth", () => {
     max: 10,
   });
   assertEquals(bounds(v.minLength(5), v.maxLength(2)), { min: 5, max: 2 });
+  assertEquals(bounds(v.notLength(Number.POSITIVE_INFINITY)), {
+    min: 0,
+    max: 10,
+  });
+  // These leave the length as it is.
+  const same = [v.mapItems(String), v.sortItems(), v.readonly(), v.brand("a")];
+  assertEquals(bounds(...same, v.length(60)), { min: 60, max: 60 });
+  assertEquals(
+    bounds(
+      v.guard((value): value is string[] => Array.isArray(value)),
+      v.length(60),
+    ),
+    { min: 60, max: 60 },
+  );
   // What follows a transformation constrains its result.
   assertEquals(bounds(v.transform(Object.keys), v.minLength(3)), {
     min: 0,

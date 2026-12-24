@@ -55,8 +55,8 @@ const visible = (lo: number, hi: number): string =>
 const CHUNKS: ReadonlyArray<{ astral: boolean; build: () => string }> = [
   { astral: false, build: () => "\n\r\t" },
   { astral: false, build: () => visible(0xa1, 0x17f) },
-  { astral: false, build: () => visible(0x180, 0xd7ff) },
   { astral: true, build: () => visible(0x1f300, 0x1faff) },
+  { astral: false, build: () => visible(0x180, 0xd7ff) },
   {
     // Low surrogates first, so that no pair forms within the text.
     astral: false,
