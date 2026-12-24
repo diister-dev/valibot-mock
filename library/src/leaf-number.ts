@@ -67,10 +67,14 @@ function readLimits<T extends number | bigint>(
 const isInteger = (items: readonly PipeItem[]) =>
   items.some(({ type }) => type === "integer" || type === "safe_integer");
 
+/** The limits that validations of numbers set together. */
+export const limitsOf = (items: readonly PipeItem[]): Limits<number> =>
+  readLimits(items, numberBound);
+
 /** The limits of a pipe on its input, and whether it accepts a number. */
 export function readNumber(pipe: Pipe) {
   const { input } = pipe;
-  const limits = readLimits(input, numberBound);
+  const limits = limitsOf(input);
   // Judging the usual pipes without running them is several times faster.
   if (!pipe.within(LIMITS)) return { limits, accepts: pipe.accepts };
   const { min = -Infinity, max = Infinity } = limits;
@@ -144,7 +148,7 @@ function floats(low: number, high: number): Draw<number> {
 }
 
 const INTEGER: PipeItem = { kind: "validation", type: "integer" };
-const atLeast = (requirement: number): PipeItem => ({
+export const atLeast = (requirement: number): PipeItem => ({
   kind: "validation",
   type: "min_value",
   requirement,
@@ -161,7 +165,7 @@ export function hintsFor(
   isPadded = false,
 ): (readonly PipeItem[])[] {
   if (type === "string") return [text];
-  if (type === "date") return [[]];
+  if (type === "date" || type === "boolean") return [[]];
   const { min, max } = readBounds(text, ["length"]);
   const natural = [atLeast(isPadded || min < 2 ? 0 : 10 ** (min - 1))];
   // A number of so many digits lies between two powers of ten.

@@ -24,7 +24,7 @@ import {
   type Parts,
   withChecksum,
 } from "./leaf-formats.ts";
-import { hintsFor, ORDERS } from "./leaf-number.ts";
+import { hintsFor, limitsOf, ORDERS } from "./leaf-number.ts";
 import { planString } from "./pattern-string.ts";
 import { characters, intBetween, pickOne } from "./random.ts";
 import { type PipeItem, setOf } from "./schema.ts";
@@ -125,13 +125,22 @@ export function stringLeaf(
       ? { attempts: Math.max(ATTEMPTS, defaults.maxRegexAttempts), met: SIZES }
       : { attempts: defaults.maxRegexAttempts, pattern },
   );
+  const kind = kindOf(pipe);
+  const { accepts, rest } = pipe;
+  if (kind === "number" || kind === "bigint") {
+    return { ...leaf, kind, accepts, limits: limitsOf(rest) };
+  }
   const { min, max } = readBounds(input, ["length"]);
   const limits = { min, max, usual: defaults.defaultStringMaxLength };
-  return { ...leaf, kind: kindOf(pipe), accepts: pipe.accepts, limits };
+  return { ...leaf, kind, accepts, limits };
 }
 
 /** What a string has to be, for a value found from the name of the field. */
 function kindOf(pipe: Pipe): SemanticKind {
+  const read = pipe.change
+    ? targetOf(pipe)?.type
+    : pipe.input.some(({ type }) => type === "decimal") && "number";
+  if (read === "number" || read === "bigint") return read;
   const formats = pipe.input.filter(
     (item) =>
       item.requirement instanceof RegExp ||
@@ -147,7 +156,8 @@ function kindOf(pipe: Pipe): SemanticKind {
     formats.length === 0 &&
     pipe.within(LENGTHS) &&
     (pipe.change === undefined ||
-      (targetOf(pipe)?.type ?? "string") === "string");
+      (typeOf(pipe.change) !== "to_boolean" &&
+        (read ?? "string") === "string"));
   return isFree ? "string" : "constrained";
 }
 
@@ -263,6 +273,16 @@ function textWays(
       ways.push(() => patterned(loosened(shape), patterns));
     }
   } else if (!named) {
+    const { change } = pipe;
+    if (change && typeOf(change) === "to_boolean" && shape.min === 0) {
+      // Any other text is true.
+      ways.push(() => {
+        const draw = freeText(shape);
+        if (typeof draw === "string") return draw;
+        return (random, faker, path) =>
+          random() < 0.5 ? "" : draw(random, faker, path);
+      });
+    }
     ways.push(() => freeText(shape));
     // Not drawn above: it is the only text that some conversions make false.
     if (shape.min === 0) ways.push(() => () => "");
@@ -432,6 +452,7 @@ const WRITERS: Readonly<Record<string, readonly ((v: never) => string)[]>> = {
   string: [String],
   number: [String],
   bigint: [String],
+  boolean: [String],
   date: [isoUpTo(24), isoUpTo(10), isoUpTo(16), isoUpTo(19)],
 };
 

@@ -534,3 +534,80 @@ test("semantics — an unknown number is negative only where asked for", () => {
   assert(signed(v.pipe(v.number(), v.minValue(-50)), "thickness"));
   assert(signed(v.pipe(v.number(), v.maxValue(-1)), "thickness"));
 });
+
+test("semantics — a maximum alone asks for no negative number", () => {
+  const max = v.pipe(v.number(), v.maxValue(100));
+  const fives = v.pipe(max, v.integer(), v.multipleOf(5));
+  const cases: [key: string, schema: v.GenericSchema<number>][] = [
+    ["price", max],
+    ["thickness", max],
+    ["thickness", fives],
+  ];
+  for (const [key, schema] of cases) {
+    const values = draw(key, schema);
+    assert(
+      values.every((one) => one >= 0 && one <= 100),
+      `${key}: ${values}`,
+    );
+  }
+  assert(draw("delta", max).some((one) => one < 0));
+  const below = v.pipe(
+    v.number(),
+    v.maxValue(100),
+    v.check((n) => n < 0),
+  );
+  assert(draw("thickness", below).every((one) => one < 0));
+  const plain = createMockGenerator(v.object({ price: max }), {
+    faker: { seed: 1 },
+    semantics: false,
+  }).generateMany(20);
+  assert(plain.some(({ price }) => price < 0));
+});
+
+test("semantics — a number written as a text follows its name", () => {
+  const read = [
+    v.pipe(v.string(), v.toNumber()),
+    v.pipe(v.string(), v.decimal(), v.toNumber()),
+    v.pipe(
+      v.string(),
+      v.transform((text) => Number(text)),
+      v.number(),
+    ),
+  ];
+  for (const schema of read) {
+    const prices = draw("price", schema);
+    assert(
+      prices.every((one) => one >= 5 && one <= 500),
+      `${prices}`,
+    );
+    assert(draw("thickness", schema).every((one) => one >= 0));
+  }
+  const capped = v.pipe(v.string(), v.toNumber(), v.maxValue(3));
+  assert(draw("price", capped).every((one) => one >= 0 && one <= 3));
+});
+
+test("semantics — a text read as a boolean is true or false", () => {
+  const read = [
+    v.pipe(v.string(), v.toBoolean()),
+    v.pipe(
+      v.string(),
+      v.transform((text) => text === "true"),
+      v.boolean(),
+    ),
+  ];
+  for (const schema of read) {
+    assertEquals(new Set(draw("active", schema)).size, 2);
+  }
+});
+
+test("semantics — years, crowds and goals are whole, a patient is warm", () => {
+  for (const key of ["yearBuilt", "attendance", "homeScore"]) {
+    const values = draw(key, v.number());
+    assert(values.every(Number.isInteger), `${key}: ${values}`);
+  }
+  const { temperature } = createMockGenerator(
+    v.object({ temperature: v.number(), heartRate: v.number() }),
+    { faker: { seed: 1 } },
+  ).generate();
+  assert(temperature >= 36 && temperature <= 40, `${temperature}`);
+});

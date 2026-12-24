@@ -89,6 +89,7 @@ export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
   ["familysize householdsize partysize groupsize teamsize", [1, 10, 1]],
   ["floor etage", [0, 10, 1]],
   ["capacity capacite", [10, 200, 1]],
+  ["attendance attendees participants enrolled inscrits", [5, 200, 1]],
   ["attempts retries tentatives", [0, 5, 1]],
   // Shares and marks
   [
@@ -104,9 +105,11 @@ export const NUMBERS: readonly [keys: string, sense: NumberSense][] = [
   ],
   ["taxrate vatrate tauxtva", [0.02, 0.25, CENT]],
   ["creditscore", [300, 850, 1]],
+  ["homescore awayscore goals buts", [0, 9, 1]],
   ["rating stars", [1, 5, 0.1]],
   // Time
   ["year annee", { years: [-10, 0] }],
+  ["yearbuilt anneeconstruction", { years: [-60, 0] }],
   ["birthyear anneenaissance", { years: [-80, -18] }],
   ["expyear expiryyear expirationyear", { years: [1, 5] }],
   ["years annees yearsofexperience", [1, 30, 1]],
@@ -196,8 +199,10 @@ export function drawNumber(
   }
   const low = Math.max(min, floor);
   const high = Math.min(max, most);
+  // A maximum alone leaves what is above 0, not all there is below it.
+  const lowest = Math.max(least, Math.min(0, min));
   const enough =
-    above === undefined ? TELLING * Math.min(max - min, most - least) : 0;
+    above === undefined ? TELLING * Math.min(max - min, most - lowest) : 0;
   // Written so that NaN is refused.
   if (!(high - low >= enough)) return undefined;
   // Dividing gives the closest double to the decimal, multiplying may not.
