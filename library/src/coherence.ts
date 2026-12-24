@@ -16,6 +16,7 @@ import {
   EMAIL,
   FIRST_NAME,
   FULL_NAME,
+  isPast,
   joinedOf,
   LAST_NAME,
   type Naming,
@@ -24,7 +25,8 @@ import {
   USERNAME,
   wordsOf,
 } from "./semantic-names.ts";
-import { toKind } from "./semantic-ranges.ts";
+import { setOf } from "./schema.ts";
+import { type Room, toKind } from "./semantic-ranges.ts";
 import {
   type Key,
   type Meaning,
@@ -35,23 +37,31 @@ import {
 
 /**
  * The value of a field given those of its sources, or `undefined` when they
- * are not what their names say. `usual` draws what the name alone suggests.
+ * are not what their names say.
  */
-type Derive = (
-  sources: readonly unknown[],
-  faker: Faker,
-  usual: () => unknown,
-) => string | number | Date | undefined;
+type Derive = (sources: readonly unknown[], context: Context) => unknown;
+
+interface Context {
+  faker: Faker;
+  /** What the schema leaves to the field. */
+  room: Room | undefined;
+  /** What its name alone suggests, not lower than a number. */
+  above(low: number): unknown;
+}
 
 type Rule = readonly [
   /** Names of the field, without separators. */
   target: string,
-  /** Names of each source, the preferred ones first. */
+  /**
+   * Names of each source, the preferred ones first. Those that start with `?`
+   * may be missing, and `*` stands for every one there is.
+   */
   sources: readonly string[],
   derive: Derive,
-  /** Fields next to which the result would be wrong. */
-  unless?: string,
 ];
+
+/** Among names, any field that `isPast`. */
+const PAST = "@past";
 
 const areTexts = (values: readonly unknown[]): values is string[] =>
   values.every((value) => typeof value === "string" && value !== "");
@@ -62,7 +72,7 @@ const AROUND_NAME = /^(\S+\.|I{1,3}|IV|V|MD|DDS|DVM|PhD)$/;
 /** Draws from a first and a last name, or from both in one text. */
 const fromName =
   (draw: typeof fast.email): Derive =>
-  (sources, faker) => {
+  (sources, { faker }) => {
     if (!areTexts(sources)) return undefined;
     const names = sources
       .flatMap((source) => source.split(/\s+/))
@@ -74,7 +84,7 @@ const fromName =
     });
   };
 
-const fullName: Derive = (sources, faker) => {
+const fullName: Derive = (sources, { faker }) => {
   if (!areTexts(sources)) return undefined;
   const [firstName, lastName] = sources as [string, string];
   return fast.fullName(faker, { firstName, lastName });
@@ -90,113 +100,193 @@ function instantOf(value: unknown): number | undefined {
   return typeof value === "string" ? readIso(value) : undefined;
 }
 
-/** Between the source and the reference date, or soon after a later source. */
-const since: Derive = ([source], faker) => {
-  const from = instantOf(source);
-  if (from === undefined) return undefined;
-  const now = faker.defaultRefDate().getTime();
-  const to = from < now ? now : from + 7 * DAY;
-  return new Date(intBetween(randomOf(faker), from, to));
-};
+/** Between the latest source and the reference date, or soon after it. */
+const since =
+  (delay = 0): Derive =>
+  (sources, { faker }) => {
+    const instants = sources
+      .map(instantOf)
+      .filter((instant) => instant !== undefined);
+    if (instants.length === 0) return undefined;
+    const from = Math.max(...instants) + delay;
+    const now = faker.defaultRefDate().getTime();
+    const to = from < now ? now : from + 7 * DAY;
+    return new Date(intBetween(randomOf(faker), from, to));
+  };
 
 const days =
   (min: number, max: number): Derive =>
-  ([source], faker) => {
+  ([source], { faker }) => {
     const from = instantOf(source);
     return from === undefined
       ? undefined
       : new Date(from + intBetween(randomOf(faker), min, max) * DAY);
   };
 
-const USUAL_ATTEMPTS = 8;
-
 /** A date some days later, or a number that is not lower. */
-const above: Derive = (sources, faker, usual) => {
-  const [source] = sources;
-  if (instantOf(source) !== undefined)
-    return days(1, 14)(sources, faker, usual);
+const above: Derive = ([source], context) => {
+  if (instantOf(source) !== undefined) return days(1, 14)([source], context);
   if (typeof source !== "number" && typeof source !== "bigint") {
     return undefined;
   }
   const low = Number(source);
-  for (let attempt = 0; attempt < USUAL_ATTEMPTS; attempt++) {
-    const value = usual();
-    if (value === undefined) {
-      const room = Math.max(10, Math.abs(Math.trunc(low)));
-      return low + intBetween(randomOf(faker), 1, room);
-    }
-    if (Number(value) >= low) return Number(value);
-  }
-  return low;
+  const usual = context.above(low);
+  if (usual !== undefined) return Number(usual);
+  const most = context.room?.max ?? low + Math.max(10, Math.abs(low));
+  const parts = Number.isInteger(low) ? 1 : 100;
+  const steps = Math.max(1, Math.floor((most - low) * parts));
+  const value = low + intBetween(randomOf(context.faker), 1, steps) / parts;
+  return Math.min(most, Math.round(value * parts) / parts);
 };
 
-const age: Derive = ([birth], faker) => {
-  const from = instantOf(birth);
-  if (from === undefined) return undefined;
-  const now = faker.defaultRefDate().getTime();
-  return Math.max(0, Math.floor((now - from) / MEAN_YEAR));
-};
+/** Counted since the source, or from the first one to the second one. */
+const elapsed =
+  (unit: number): Derive =>
+  (sources, { faker }) => {
+    const [from, to = faker.defaultRefDate().getTime()] =
+      sources.map(instantOf);
+    if (from === undefined || sources.includes(undefined)) return undefined;
+    return Math.max(0, Math.floor((to - from) / unit));
+  };
+
+/**
+ * Computed from numbers alone. The parameters a formula names are needed, the
+ * rest of them count for 0 when missing.
+ */
+const compute =
+  (formula: (...numbers: number[]) => number | boolean): Derive =>
+  (sources) => {
+    const numbers = sources.map((one, index) =>
+      index < formula.length ? one : (one ?? 0),
+    );
+    return numbers.every((one) => typeof one === "number")
+      ? formula(...numbers)
+      : undefined;
+  };
 
 /** Amounts are in cents at the finest: 0.1 + 0.2 is 0.3. */
-const amount =
-  (combine: (a: number, b: number) => number): Derive =>
-  (sources) =>
-    sources.every((source) => typeof source === "number")
-      ? Math.round((sources as number[]).reduce(combine) * 100) / 100
+const cents = (value: number) => Math.round(value * 100) / 100;
+
+/** A rate is out of 1 or out of 100. */
+const share = (rate: number) => (rate > 1 ? rate / 100 : rate);
+
+const bill = (
+  net: number,
+  ...[tax = 0, rate = 0, shipping = 0, reduction = 0]: number[]
+) =>
+  cents(
+    net +
+      (tax || net * share(rate)) +
+      shipping -
+      // What exceeds the amount cannot be one: it is a percentage.
+      (reduction > net ? (net * reduction) / 100 : reduction),
+  );
+
+/** One of the pages counted by the formula. */
+const pageOf =
+  (count: (...numbers: number[]) => number): Derive =>
+  (sources, context) => {
+    const pages = compute(count)(sources, context);
+    return typeof pages === "number"
+      ? intBetween(randomOf(context.faker), 1, Math.max(1, pages))
       : undefined;
-const sum = amount((a, b) => a + b);
-const product = amount((a, b) => a * b);
+  };
+
+const pagesOf = (total: number, size: number) =>
+  size > 0 ? Math.ceil(total / size) : 0;
+
+/** The first name of someone whose sex is told, in a word or by a title. */
+const firstNameOf: Derive = ([told], { faker }) => {
+  const sex = /^(?:(f|mrs|ms|mme|mlle|miss)|(m|h))/i.exec(String(told));
+  return sex ? fast.firstName(faker, sex[1] ? "female" : "male") : undefined;
+};
 
 const FULL = `${FULL_NAME} name nom displayname`;
+const LAST = `${LAST_NAME} nom`;
 const ISSUED =
   "issuedat issuedate issuedon invoicedate dateemission datefacture";
 const ORDERED = "orderedat orderdate placedat datecommande";
 const SHIPPED = "shippedat dateexpedition";
+/** What happens to something, where the name is not one that `isPast`. */
+const EVENTS =
+  "publieele datepublication supprimele archivele annulele valideele " +
+  "lastlogin lastseen lastloginat lastactiveat";
+const PAID = "paidat paymentdate datepaiement";
 const TOTAL =
   "total totalamount totalprice linetotal grandtotal montanttotal prixtotal " +
   "montantttc totalttc";
 const SUBTOTAL = "subtotal soustotal montantht totalht";
+const QUANTITY = "quantity qty quantite nights nuits";
+const PRICE = "unitprice prixunitaire pricepernight prixparnuit price prix";
+const RATE = "taxrate vatrate tauxtva";
 const TAX = "tax taxamount vat vatamount tva montanttva";
-const SHIPPING = "shipping shippingcost shippingfee fraislivraison";
-const REDUCTION = "discount remise coupon tip refund";
+const ADDED = [
+  `?${TAX}`,
+  `?${RATE}`,
+  "?shipping shippingcost shippingfee deliveryfee fraislivraison fraisport",
+  "?discount discountamount remise",
+];
+const COUNT = "total totalitems totalcount totalresults totalrecords";
+const PAGE_COUNT = "totalpages pagecount";
+const PAGE_SIZE = "pagesize perpage itemsperpage limit";
+const PAGE = "page currentpage pagenumber";
+const HIRED = "hiredate hiredat joinedat dateembauche";
+/** Nights are counted between days, whatever the hour. */
+const ARRIVAL = "checkin checkindate startdate arrivaldate datearrivee";
+const LEAVING = "checkout checkoutdate enddate departuredate datedepart";
 
 /** Of the rules for a field, the first whose sources are there applies. */
 const RULES: readonly Rule[] = [
-  [FULL, [FIRST_NAME, `${LAST_NAME} nom`], fullName],
-  [EMAIL, [FIRST_NAME, `${LAST_NAME} nom`], fromName(fast.email)],
+  [FIRST_NAME, ["gender sex civilite sexe"], firstNameOf],
+  [FULL, [FIRST_NAME, LAST], fullName],
+  [EMAIL, [FIRST_NAME, LAST], fromName(fast.email)],
   [EMAIL, [FULL], fromName(fast.email)],
-  [USERNAME, [FIRST_NAME, `${LAST_NAME} nom`], fromName(fast.username)],
+  [USERNAME, [FIRST_NAME, LAST], fromName(fast.username)],
   [USERNAME, [FULL], fromName(fast.username)],
   ["slug", ["title titre name nom"], slug],
-  ["age", [BIRTH], age],
-  [`${UPDATED} publishedat publieele datepublication`, [CREATED], since],
-  [
-    "deletedat supprimele archivedat closedat canceledat cancelledat " +
-      "completedat finishedat resolvedat lastlogin lastloginat lastseenat",
-    [`${UPDATED} startedat ${CREATED}`],
-    since,
-  ],
-  [
-    "paidat paymentdate datepaiement",
-    [`${ISSUED} ${ORDERED} ${CREATED}`],
-    since,
-  ],
-  [SHIPPED, [`paidat ${ORDERED} ${CREATED}`], since],
-  ["deliveredat datelivraison", [`${SHIPPED} ${ORDERED} ${CREATED}`], since],
+  ["confirmpassword passwordconfirmation", ["password"], ([same]) => same],
+  ["age", [BIRTH], elapsed(MEAN_YEAR)],
+  [HIRED, [BIRTH], since(18 * MEAN_YEAR)],
+  ["terminationdate terminatedat datedepart", [HIRED], since()],
+  // The last change is the last thing that happened.
+  [UPDATED, [`*${CREATED} ${PAST} ${EVENTS}`], since()],
+  [PAID, [`${ISSUED} ${ORDERED} ${CREATED}`], since()],
+  [SHIPPED, [`${PAID} ${ORDERED} ${CREATED}`], since()],
+  ["deliveredat datelivraison", [`${SHIPPED} ${ORDERED} ${CREATED}`], since()],
+  ["refundedat", [`${PAID} ${ORDERED} ${CREATED}`], since()],
+  [`${PAST} ${EVENTS}`, [`startedat ${CREATED}`], since()],
   [
     "duedate dueat dateecheance echeance",
     [`${ISSUED} ${CREATED}`],
     days(15, 60),
   ],
-  ["totalpages pagecount", ["page currentpage"], above],
+  [PAGE_COUNT, [COUNT, PAGE_SIZE], compute(pagesOf)],
+  [PAGE, [PAGE_COUNT], pageOf((pages) => pages)],
+  [PAGE, [COUNT, PAGE_SIZE], pageOf(pagesOf)],
+  [
+    "hasnext hasnextpage hasmore",
+    [PAGE, PAGE_COUNT],
+    compute((page, pages) => page < pages),
+  ],
+  [
+    "hasnext hasnextpage hasmore",
+    ["offset", PAGE_SIZE, COUNT],
+    compute((offset, size, total) => offset + size < total),
+  ],
+  [
+    "hasprevious hasprev haspreviouspage hasprevpage",
+    [PAGE],
+    compute((page) => page > 1),
+  ],
+  ["nights nuits", [ARRIVAL, LEAVING], elapsed(DAY)],
+  [TOTAL, [SUBTOTAL, ...ADDED], compute(bill)],
   [
     TOTAL,
-    ["quantity qty quantite", "unitprice prixunitaire price prix"],
-    product,
-    `${SUBTOTAL} ${TAX} ${SHIPPING} ${REDUCTION}`,
+    [QUANTITY, PRICE, ...ADDED],
+    compute((quantity, price, ...added) => bill(quantity * price, ...added)),
   ],
-  [TOTAL, [SUBTOTAL, TAX, SHIPPING], sum, REDUCTION],
-  [TOTAL, [SUBTOTAL, TAX], sum, REDUCTION],
+  [SUBTOTAL, [QUANTITY, PRICE], compute((a, b) => cents(a * b))],
+  [TAX, [SUBTOTAL, RATE], compute((net, rate) => cents(net * share(rate)))],
 ];
 
 /** Words that make a field the upper end of the one named with the others. */
@@ -223,19 +313,36 @@ const PAIRS: ReadonlyMap<string, readonly string[]> = new Map([
 const TRANSPARENT = new Set(["work", "personal", "professional", "pro"]);
 
 interface Dependence {
-  /** Names of the entries it follows from. */
-  sources: readonly string[];
+  /** Names of the entries it follows from, `undefined` for those missing. */
+  sources: readonly (string | undefined)[];
+  derive: Derive;
+}
+
+/** A source of a rule, with what its first character says. */
+interface Source {
+  keys: readonly string[];
+  isOptional: boolean;
+  isEvery: boolean;
+}
+
+interface ReadRule {
+  sources: readonly Source[];
   derive: Derive;
 }
 
 /** By the name of the target. Read when the first object is planned. */
-let rulesOf: Map<string, Rule[]> | undefined;
+let rulesOf: Map<string, ReadRule[]> | undefined;
 
-function readRules(): Map<string, Rule[]> {
-  const read = new Map<string, Rule[]>();
-  for (const rule of RULES) {
-    for (const name of rule[0].split(" ")) {
-      read.set(name, [...(read.get(name) ?? []), rule]);
+function readRules(): Map<string, ReadRule[]> {
+  const read = new Map<string, ReadRule[]>();
+  for (const [target, texts, derive] of RULES) {
+    const sources = texts.map((text) => ({
+      keys: text.replace(/^[?*]/, "").split(" "),
+      isOptional: text.startsWith("?"),
+      isEvery: text.startsWith("*"),
+    }));
+    for (const name of target.split(" ")) {
+      read.set(name, [...(read.get(name) ?? []), { sources, derive }]);
     }
   }
   return read;
@@ -244,25 +351,48 @@ function readRules(): Map<string, Rule[]> {
 /** Entry names by their words, joined. */
 type Names = ReadonlyMap<string, string>;
 
+const LIMITS = setOf(`${CREATED} ${UPDATED}`);
+
+/** The entries a source of a rule stands for, `null` when it lacks one. */
+function findSources(
+  { keys, isOptional, isEvery }: Source,
+  owner: string,
+  name: string,
+  names: Names,
+): (string | undefined)[] | null {
+  const found: string[] = [];
+  const add = (one: string | undefined) => {
+    if (one !== undefined && one !== name) found.push(one);
+  };
+  for (const key of keys) {
+    if (key === PAST) {
+      for (const [joined, one] of names) {
+        if (!LIMITS.has(joined) && isPast(wordsOf(one))) add(one);
+      }
+    } else add(names.get(owner + key));
+    if (found.length > 0 && !isEvery) break;
+  }
+  if (found.length === 0) return isOptional ? [undefined] : null;
+  return found;
+}
+
 function findLink(name: string, names: Names): Dependence | null {
   const words = wordsOf(name);
   const rules = (rulesOf ??= readRules());
   for (let from = 0; from < words.length; from++) {
     const target = from === 0 ? joinedOf(name) : words.slice(from).join("");
-    const applicable = rules.get(target);
-    if (applicable === undefined) continue;
+    const isEvent =
+      words.length - from === 2 && isPast(words) && !LIMITS.has(target);
+    const applicable = rules.get(target) ?? (isEvent ? rules.get(PAST) : null);
+    if (!applicable) continue;
     const stem = words.slice(0, from).join("");
     for (const owner of TRANSPARENT.has(stem) ? [stem, ""] : [stem]) {
-      const find = (keys: string) =>
-        keys
-          .split(" ")
-          .map((key) => names.get(owner + key))
-          .find((found) => found !== undefined && found !== name);
-      for (const [, sources, derive, unless] of applicable) {
-        const found = sources.map(find);
-        const isWrong = unless !== undefined && find(unless) !== undefined;
-        if (found.every((one) => one !== undefined) && !isWrong) {
-          return { sources: found, derive };
+      for (const { sources, derive } of applicable) {
+        const found = sources.map((source) =>
+          findSources(source, owner, name, names),
+        );
+        if (found.every((one) => one !== null)) {
+          return { sources: found.flat(), derive };
         }
       }
     }
@@ -298,7 +428,7 @@ export function relate(entries: readonly string[]): Relations | null {
     if (seen.has(index)) return;
     seen.add(index);
     for (const source of links[index]?.sources ?? []) {
-      place(entries.indexOf(source));
+      if (source !== undefined) place(entries.indexOf(source));
     }
     order.push(index);
   };
@@ -311,22 +441,28 @@ export function relate(entries: readonly string[]): Relations | null {
       const link = links[index]!;
       // The caller said what such a field holds.
       if (link === null || key.isCustom) return key;
-      const linked: Meaning = (faker, kind) => {
+      const linked: Meaning = (faker, kind, room) => {
         const value = link.derive(
-          link.sources.map((source) => drawn[source]),
-          faker,
-          () => key.meaning?.(faker, kind),
+          link.sources.map((source) =>
+            source === undefined ? undefined : drawn[source],
+          ),
+          {
+            faker,
+            room,
+            above: (low) => key.meaning?.(faker, kind, room, low),
+          },
         );
-        if (typeof value === "string") {
-          return kind === "string" || kind === "constrained"
-            ? value
-            : undefined;
+        if (typeof value === "number" || value instanceof Date) {
+          return toKind(value, kind, wordsOf(key.name));
         }
-        return value === undefined
-          ? undefined
-          : toKind(value, kind, wordsOf(key.name));
+        if (typeof value === "boolean") {
+          return kind === "boolean" ? value : undefined;
+        }
+        // An email address is one whatever format the schema asks for.
+        return kind === "string" || kind === "constrained" ? value : undefined;
       };
-      return { ...key, linked, sources: link.sources };
+      const sources = link.sources.filter((source) => source !== undefined);
+      return { ...key, linked, sources };
     },
   };
 }

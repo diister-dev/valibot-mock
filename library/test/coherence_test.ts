@@ -95,7 +95,8 @@ test("instants follow one another", () => {
   for (const { createdAt, updatedAt, deletedAt } of many(instants)) {
     const updated = new Date(updatedAt);
     assert(createdAt <= updated, `${createdAt} ${updatedAt}`);
-    assert(deletedAt === null || updated <= deletedAt);
+    assert(deletedAt === null || deletedAt <= updated);
+    assert(deletedAt === null || createdAt <= deletedAt);
     assert(updated.getTime() <= Date.UTC(2025, 0, 1));
   }
 });
@@ -249,4 +250,75 @@ test("semantics: false links nothing", () => {
     { semantics: false },
   );
   assert(values.some(({ createdAt, updatedAt }) => updatedAt < createdAt));
+});
+
+test("the last update comes after all that happened, creation before", () => {
+  const events = "updatedAt completedAt cancelledAt archivedAt revokedAt";
+  const entries = Object.fromEntries(
+    `${events} closedAt createdAt`.split(" ").map((name) => [name, v.date()]),
+  );
+  for (const instants of many(entries)) {
+    for (const [name, instant] of Object.entries(instants)) {
+      assert(instants["createdAt"]! <= instant, `${name} before the creation`);
+      assert(instant <= instants["updatedAt"]!, `${name} after the update`);
+    }
+  }
+});
+
+test("a bill adds up, whatever of it is missing", () => {
+  const amount = v.number();
+  const bills = many({
+    subtotal: amount,
+    taxRate: amount,
+    tax: amount,
+    shipping: amount,
+    discount: v.nullable(amount),
+    total: amount,
+  });
+  for (const { subtotal, tax, taxRate, shipping, discount, total } of bills) {
+    assert(shipping >= 0 && total >= 0, `${shipping} ${total}`);
+    assert(Math.abs(tax - subtotal * taxRate) < 0.006);
+    const off = discount ?? 0;
+    const reduction = off > subtotal ? (subtotal * off) / 100 : off;
+    assert(Math.abs(subtotal + tax + shipping - reduction - total) < 0.011);
+  }
+  // Without the amount itself, the rest of it makes no total.
+  const partial = many({
+    subtotal: v.optional(amount),
+    shipping: amount,
+    total: amount,
+  }).filter(({ subtotal }) => subtotal === undefined);
+  assert(partial.some(({ shipping, total }) => shipping !== total));
+});
+
+test("an upper end is above the lower one within the limits of both", () => {
+  const whole = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(100));
+  const ranges = many({
+    min: whole,
+    max: whole,
+    minPrice: v.number(),
+    maxPrice: v.number(),
+  });
+  for (const { min, max, minPrice, maxPrice } of ranges) {
+    assert(min <= max && minPrice <= maxPrice, `${min} ${max}`);
+  }
+  const equal = ranges.filter((one) => one.minPrice === one.maxPrice);
+  assert(equal.length <= 1, `${equal.length} empty ranges`);
+});
+
+test("the page is one of those there are", () => {
+  const pages = many({
+    hasNextPage: v.boolean(),
+    hasPreviousPage: v.boolean(),
+    page: v.number(),
+    pageSize: v.number(),
+    total: v.number(),
+    totalPages: v.number(),
+  });
+  for (const one of pages) {
+    assertEquals(one.totalPages, Math.ceil(one.total / one.pageSize));
+    assert(one.page >= 1 && one.page <= Math.max(1, one.totalPages));
+    assertEquals(one.hasNextPage, one.page < one.totalPages);
+    assertEquals(one.hasPreviousPage, one.page > 1);
+  }
 });
