@@ -164,6 +164,9 @@ const DEEP = 1000;
 /** Repetitions of a group beyond this many optional ones are not counted. */
 const MAX_COUNTED = 100;
 
+/** `(?=.*a)`: when it holds anywhere, it does at the start of the line. */
+const REACHES = /^\(\?=(?:\.|\\\w|\[[^\]]*\])\*/;
+
 type Alternatives = readonly AST.Alternative[];
 
 const isLookaround = (node: AST.Node): node is AST.LookaroundAssertion =>
@@ -315,7 +318,10 @@ export class GraphBuilder {
   pattern(all: Alternatives, flags: string, fills: boolean): PatternNode {
     return this.split(
       all.map((branch) => {
-        const starts = flags.includes("y") || isAnchored([branch], "start");
+        const starts =
+          flags.includes("y") ||
+          isAnchored([branch], "start") ||
+          branch.elements.every(({ raw }) => REACHES.test(raw));
         const ends = isAnchored([branch], "end");
         if (!starts || !ends) this.unanchored = true;
         const next = fills && !ends ? this.rest : this.end;

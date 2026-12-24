@@ -240,6 +240,17 @@ test("an empty group within a repetition still has its say", () => {
   draws(constraints(/^(?:((?=\B))a*b?)*$/), 200);
 });
 
+test("what lookaheads alone ask for is brought together", () => {
+  const password = [
+    /(?=.*[a-z])/,
+    /(?=.*[A-Z])/,
+    /(?=.*\d)/,
+    /(?=.*[!@#$%^&*])/,
+  ];
+  draws(constraints(password, { minLength: 8 }), 200);
+  draws(constraints([/(?=.*[a-z])(?=.*[A-Z])/, /(?=\D*\d)/, /^.{8,}$/]), 200);
+});
+
 test("a pattern longer than maxLength is infeasible, and says by how much", () => {
   const wording = (min: number, max: number) =>
     `the pattern needs at least ${min} characters, maxLength is ${max}`;
